@@ -12,10 +12,10 @@ func (h *Handler) SetAccess(access *service.AccessService) {
 	}
 }
 
-func (h *Handler) narrowScopes(userID, orgID string, scopes []string) ([]string, error) {
+func (h *Handler) narrowScopes(userID, orgID, clientID string, scopes []string) ([]string, error) {
 	defer telemetry.Step("oauth.Handler.narrowScopes")()
 	if h == nil || h.access == nil || userID == "" {
 		return scopes, nil
 	}
-	return h.access.Narrow(userID, orgID, scopes)
+	return h.access.Narrow(userID, orgID, scopes, h.optionalNames(clientID)...)
 }

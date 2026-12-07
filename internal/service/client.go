@@ -29,6 +29,7 @@ type CreateClientInput struct {
 	RedirectURIs                               []string
 	GrantTypes                                 []string
 	Scopes                                     []string
+	OptionalScopes                             []string
 	TokenEndpointAuthMethod                    string
 	DPoPBoundAccessTokens                      bool
 	RequirePushedAuthorizationRequests         bool
@@ -92,6 +93,7 @@ func (s *ClientService) CreateClient(input CreateClientInput) (*models.Client, e
 		RedirectURIs:                          input.RedirectURIs,
 		GrantTypes:                            input.GrantTypes,
 		Scopes:                                input.Scopes,
+		OptionalScopes:                        input.OptionalScopes,
 		TokenEndpointAuthMethod:               input.TokenEndpointAuthMethod,
 		DPoPBoundAccessTokens:                 input.DPoPBoundAccessTokens,
 		RequirePushedAuthorizationRequests:    input.RequirePushedAuthorizationRequests,

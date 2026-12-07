@@ -59,20 +59,6 @@ func ParseTemplates(templateFS embed.FS, overlayDir string) (*template.Template,
 	defer telemetry.Step("controller.ParseTemplates")()
 	funcMap := template.FuncMap{
 		"split": strings.Split,
-		"scopeLabel": func(scope string) string {
-			switch scope {
-			case "openid":
-				return "Sign you in"
-			case "profile":
-				return "Read your profile"
-			case "email":
-				return "Read your email address"
-			case "offline_access":
-				return "Stay signed in"
-			default:
-				return scope
-			}
-		},
 	}
 	tmpl, err := template.New("").Funcs(funcMap).ParseFS(templateFS, "internal/templates/*.html")
 	if err != nil {
@@ -1286,9 +1272,16 @@ func (c *WebController) HandleConsentPage(w http.ResponseWriter, r *http.Request
 	if id := params["requested_actor"]; id != "" && c.oauthHandler != nil {
 		actorName = c.oauthHandler.ClientName(id)
 	}
+	fields := strings.Fields(params["scope"])
+	var scopes []service.ConsentScope
+	if c.oauthHandler != nil {
+		scopes = c.oauthHandler.PresentScopes(params["client_id"], fields)
+	} else {
+		scopes = service.PresentConsentScopes(fields, nil, nil)
+	}
 	c.renderPage(w, r, "consent.html", "Authorize", "Authorize Access", params, map[string]any{
 		"Username":  session.Username,
-		"Scopes":    strings.Split(params["scope"], " "),
+		"Scopes":    scopes,
 		"ActorName": actorName,
 	})
 }
@@ -1350,13 +1343,24 @@ func (c *WebController) HandleConsent(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Consent approved → persist consent
+	// Only the scopes the user accepted are stored and sent back to authorize.
 	clientID := params["client_id"]
-	scope := params["scope"]
-	if clientID != "" && scope != "" {
-		scopes := strings.Split(scope, " ")
-		_ = c.oauthHandler.SaveConsent(session.UserID, clientID, scopes)
+	requested := strings.Fields(params["scope"])
+	var granted []string
+	mark := false
+	if c.oauthHandler != nil {
+		granted, mark = c.oauthHandler.ChooseScopes(clientID, requested, r.PostForm["optional_scope"])
+	} else {
+		granted = service.GrantScopes(requested, r.PostForm["optional_scope"], nil)
 	}
+	if c.oauthHandler != nil && clientID != "" && len(requested) > 0 {
+		saved := append([]string{}, granted...)
+		if mark {
+			saved = service.WithScopeConsent(saved)
+		}
+		_ = c.oauthHandler.SaveConsent(session.UserID, clientID, saved)
+	}
+	params["scope"] = strings.Join(granted, " ")
 	if params["requested_actor"] != "" {
 		c.oauthHandler.GrantActorConsent(session.ID, clientID, params["requested_actor"])
 	}

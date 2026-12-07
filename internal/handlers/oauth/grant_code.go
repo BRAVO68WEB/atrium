@@ -9,6 +9,7 @@ import (
 	"github.com/bravo68web/atrium/internal/models"
 	"github.com/bravo68web/atrium/internal/oidc"
 	"github.com/bravo68web/atrium/internal/repository"
+	"github.com/bravo68web/atrium/internal/service"
 	"github.com/bravo68web/atrium/internal/telemetry"
 	"github.com/bravo68web/atrium/pkg/crypto"
 )
@@ -141,7 +142,7 @@ func (h *Handler) handleAuthorizationCodeToken(w http.ResponseWriter, r *http.Re
 
 	tokenType := boundTokenType(client)
 	orgSlug := h.orgSlug(authCode.OrgID)
-	scopes, err := h.narrowScopes(authCode.UserID, authCode.OrgID, authCode.Scopes)
+	scopes, err := h.narrowScopes(authCode.UserID, authCode.OrgID, authCode.ClientID, authCode.Scopes)
 	if err != nil {
 		writeTokenError(w, http.StatusInternalServerError, "server_error", "Failed to resolve scopes")
 		return
@@ -200,7 +201,7 @@ func (h *Handler) handleAuthorizationCodeToken(w http.ResponseWriter, r *http.Re
 	var idToken string
 	if containsScope(authCode.Scopes, "openid") && h.oidcHandler != nil {
 		// Use nonce stored with the authorization code, not from the token request
-		idToken, err = h.oidcHandler.CreateIDToken(r.Context(), authCode.ClientID, authCode.UserID, authCode.Nonce, authCode.Scopes, oidc.IDTokenExtra{SID: authCode.SessionID, AuthTime: authCode.AuthTime, OrgID: authCode.OrgID, OrgSlug: orgSlug, AccessToken: accessToken, Code: code})
+		idToken, err = h.oidcHandler.CreateIDToken(r.Context(), authCode.ClientID, authCode.UserID, authCode.Nonce, service.PublicScopes(authCode.Scopes), oidc.IDTokenExtra{SID: authCode.SessionID, AuthTime: authCode.AuthTime, OrgID: authCode.OrgID, OrgSlug: orgSlug, AccessToken: accessToken, Code: code})
 		if err != nil {
 			writeTokenError(w, http.StatusInternalServerError, "server_error", "Failed to create ID token")
 			return

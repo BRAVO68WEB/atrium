@@ -36,6 +36,7 @@ type Handler struct {
 	cibaRepo     *repository.CIBARepository
 	parRepo      *repository.PARRepository
 	consentRepo  *repository.ConsentRepository
+	scopeRepo    *repository.ScopeRepository
 	dpopSvc      *service.DPoPService
 	mtlsSvc      *service.MTLSService
 	jarSvc       *service.JARService
@@ -388,6 +389,24 @@ func (h *Handler) GetPARParams(requestURI string) (map[string]string, error) {
 func (h *Handler) SaveConsent(userID, clientID string, scopes []string) error {
 	defer telemetry.Step("oauth.Handler.SaveConsent")()
 	return h.consentRepo.Save(userID, clientID, scopes)
+}
+
+// rememberScopeConsent copies the consent marker onto a token whose public
+// scopes are the same set the user just accepted. A later request for a
+// different set does not inherit that marker.
+func (h *Handler) rememberScopeConsent(userID, clientID string, scopes []string) []string {
+	defer telemetry.Step("oauth.Handler.rememberScopeConsent")()
+	if h == nil || h.consentRepo == nil || userID == "" || clientID == "" {
+		return scopes
+	}
+	consent, err := h.consentRepo.Get(userID, clientID)
+	if err != nil || consent == nil || !service.HasScope(consent.Scopes, service.ScopeConsentClaim) {
+		return scopes
+	}
+	if !service.SameScopeSet(consent.Scopes, scopes) {
+		return scopes
+	}
+	return service.WithScopeConsent(scopes)
 }
 
 func (h *Handler) HandleToken(w http.ResponseWriter, r *http.Request) {
@@ -797,11 +816,15 @@ func (h *Handler) issueAccessTokenFor(ctx context.Context, clientID, userID, sco
 		if h.oidcHandler == nil {
 			return "", fmt.Errorf("jwt access tokens require the oidc handler")
 		}
-		var extra map[string]any
+		public, selected := service.SplitScopeConsent(scope)
+		extra := map[string]any{}
 		if dpopJKT != "" {
-			extra = map[string]any{"cnf": map[string]string{"jkt": dpopJKT}}
+			extra["cnf"] = map[string]string{"jkt": dpopJKT}
 		}
-		return h.oidcHandler.CreateAccessTokenJWT(ctx, clientID, userID, scope, tokenType, lifetime, orgID, orgSlug, resource, actor, extra)
+		if selected {
+			extra[service.ScopeConsentClaim] = service.ScopeConsentValue
+		}
+		return h.oidcHandler.CreateAccessTokenJWT(ctx, clientID, userID, public, tokenType, lifetime, orgID, orgSlug, resource, actor, extra)
 	}
 	return crypto.GenerateToken()
 }
@@ -999,6 +1022,7 @@ func writeTokenError(w http.ResponseWriter, status int, code, description string
 
 func writeTokenResponse(w http.ResponseWriter, accessToken, refreshToken string, expiresIn int, tokenType, scope string) {
 	defer telemetry.Step("oauth.writeTokenResponse")()
+	scope = service.PresentScope(scope)
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Pragma", "no-cache")
@@ -1023,6 +1047,7 @@ func writeTokenResponse(w http.ResponseWriter, accessToken, refreshToken string,
 
 func writeOIDCTokenResponse(w http.ResponseWriter, accessToken, refreshToken, idToken string, expiresIn int, tokenType, scope string) {
 	defer telemetry.Step("oauth.writeOIDCTokenResponse")()
+	scope = service.PresentScope(scope)
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Pragma", "no-cache")

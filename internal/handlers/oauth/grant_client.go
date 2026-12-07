@@ -68,7 +68,7 @@ func (h *Handler) handleClientCredentialsToken(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	scopes, err := service.AllowedScopes(r.Form.Get("scope"), client.Scopes)
+	scopes, err := service.AllowedScopes(r.Form.Get("scope"), h.allowList(client))
 	if err != nil {
 		writeTokenError(w, http.StatusBadRequest, "invalid_scope", err.Error())
 		return

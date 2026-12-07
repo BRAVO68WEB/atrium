@@ -118,8 +118,8 @@ func (r *ClientRepository) Create(client *models.Client) error {
 		subject_type, sector_identifier_uri,
 		id_token_encrypted_response_alg, id_token_encrypted_response_enc,
 		userinfo_encrypted_response_alg, userinfo_encrypted_response_enc,
-		created_at, updated_at, skip_consent)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+		created_at, updated_at, skip_consent, optional_scopes)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 	_, err = r.db.Exec(query,
 		client.ID, secret, client.Name,
@@ -133,7 +133,7 @@ func (r *ClientRepository) Create(client *models.Client) error {
 		client.SubjectType, client.SectorIdentifierURI,
 		client.IDTokenEncryptedResponseAlg, client.IDTokenEncryptedResponseEnc,
 		client.UserinfoEncryptedResponseAlg, client.UserinfoEncryptedResponseEnc,
-		client.CreatedAt, client.UpdatedAt, boolInt(client.SkipConsent),
+		client.CreatedAt, client.UpdatedAt, boolInt(client.SkipConsent), encodeStringList(client.OptionalScopes),
 	)
 	return err
 }
@@ -188,7 +188,7 @@ func (r *ClientRepository) Update(client *models.Client) error {
 		subject_type=?, sector_identifier_uri=?,
 		id_token_encrypted_response_alg=?, id_token_encrypted_response_enc=?,
 		userinfo_encrypted_response_alg=?, userinfo_encrypted_response_enc=?,
-		skip_consent=?, updated_at=?
+		skip_consent=?, optional_scopes=?, updated_at=?
 		WHERE id=?`
 
 	source := client.RegistrationSource
@@ -206,7 +206,7 @@ func (r *ClientRepository) Update(client *models.Client) error {
 		subjectTypeOrPublic(client.SubjectType), client.SectorIdentifierURI,
 		client.IDTokenEncryptedResponseAlg, client.IDTokenEncryptedResponseEnc,
 		client.UserinfoEncryptedResponseAlg, client.UserinfoEncryptedResponseEnc,
-		boolInt(client.SkipConsent), time.Now(), client.ID,
+		boolInt(client.SkipConsent), encodeStringList(client.OptionalScopes), time.Now(), client.ID,
 	)
 	return err
 }
@@ -262,13 +262,13 @@ const clientSelect = `SELECT id, secret, name, redirect_uris, grant_types, scope
 	COALESCE(subject_type, 'public'), COALESCE(sector_identifier_uri, ''),
 	COALESCE(id_token_encrypted_response_alg, ''), COALESCE(id_token_encrypted_response_enc, ''),
 	COALESCE(userinfo_encrypted_response_alg, ''), COALESCE(userinfo_encrypted_response_enc, ''),
-	created_at, updated_at, COALESCE(org_id, ''), COALESCE(skip_consent, 0)
+	created_at, updated_at, COALESCE(org_id, ''), COALESCE(skip_consent, 0), COALESCE(optional_scopes, '[]')
 	FROM clients`
 
 func scanClient(scan func(dest ...any) error) (*models.Client, error) {
 	defer telemetry.Step("repository.scanClient")()
 	client := &models.Client{}
-	var redirectURIs, grantTypes, scopes, postLogout, source string
+	var redirectURIs, grantTypes, scopes, postLogout, source, optionalScopes string
 	var jwks, jwksUri, reqObjAlg sql.NullString
 	var sessionRequired, dcrEnabled, cimdEnabled, skipConsent int
 	var dpopBound, requirePAR bit
@@ -284,7 +284,7 @@ func scanClient(scan func(dest ...any) error) (*models.Client, error) {
 		&client.SubjectType, &client.SectorIdentifierURI,
 		&client.IDTokenEncryptedResponseAlg, &client.IDTokenEncryptedResponseEnc,
 		&client.UserinfoEncryptedResponseAlg, &client.UserinfoEncryptedResponseEnc,
-		&client.CreatedAt, &client.UpdatedAt, &client.OrgID, &skipConsent,
+		&client.CreatedAt, &client.UpdatedAt, &client.OrgID, &skipConsent, &optionalScopes,
 	); err != nil {
 		return nil, err
 	}
@@ -319,6 +319,9 @@ func scanClient(scan func(dest ...any) error) (*models.Client, error) {
 	if err := decodeStringList(postLogout, &client.PostLogoutRedirectURIs); err != nil {
 		return nil, err
 	}
+	if err := decodeStringList(optionalScopes, &client.OptionalScopes); err != nil {
+		return nil, err
+	}
 	return client, nil
 }
 
@@ -328,6 +331,18 @@ func boolInt(v bool) int {
 		return 1
 	}
 	return 0
+}
+
+func encodeStringList(items []string) string {
+	defer telemetry.Step("repository.encodeStringList")()
+	if items == nil {
+		return "[]"
+	}
+	raw, err := json.Marshal(items)
+	if err != nil || string(raw) == "null" {
+		return "[]"
+	}
+	return string(raw)
 }
 
 func decodeStringList(raw string, dest *[]string) error {

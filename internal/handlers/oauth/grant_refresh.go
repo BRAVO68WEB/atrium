@@ -71,7 +71,7 @@ func (h *Handler) handleRefreshToken(w http.ResponseWriter, r *http.Request) {
 		tokenType = "DPoP"
 	}
 	orgSlug := h.orgSlug(refreshToken.OrgID)
-	scopes, err := h.narrowScopes(refreshToken.UserID, refreshToken.OrgID, refreshToken.Scopes)
+	scopes, err := h.narrowScopes(refreshToken.UserID, refreshToken.OrgID, refreshToken.ClientID, refreshToken.Scopes)
 	if err != nil {
 		writeTokenError(w, http.StatusInternalServerError, "server_error", "Failed to resolve scopes")
 		return

@@ -68,7 +68,7 @@ func (h *Handler) handleOpaqueToJWT(w http.ResponseWriter, r *http.Request) {
 		writeTokenError(w, http.StatusBadRequest, "invalid_scope", "Scope is not allowed")
 		return
 	}
-	scopes, err = h.narrowScopes(subject.UserID, subject.OrgID, scopes)
+	scopes, err = h.narrowScopes(subject.UserID, subject.OrgID, subject.ClientID, scopes)
 	if err != nil {
 		writeTokenError(w, http.StatusInternalServerError, "server_error", "Failed to resolve scopes")
 		return

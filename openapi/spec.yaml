@@ -3182,6 +3182,7 @@ components:
         grant_types:
           ["authorization_code", "client_credentials", "refresh_token"]
         scopes: ["openid", "profile", "email"]
+        optional_scopes: ["reports:read"]
         token_endpoint_auth_method: "client_secret_basic"
       properties:
         id:
@@ -3210,6 +3211,12 @@ components:
             type: string
           description: Allowed scopes as an array (not space-separated like DCR)
           example: ["openid", "profile", "email"]
+        optional_scopes:
+          type: array
+          items:
+            type: string
+          description: Optional scopes this client may request. Each one is an unchecked checkbox on the consent screen when the client asks for it.
+          example: ["reports:read"]
         token_endpoint_auth_method:
           type: string
           description: "Client authentication method. Default: client_secret_basic"
@@ -3284,6 +3291,12 @@ components:
             type: string
           description: Allowed scopes
           example: ["openid", "profile"]
+        optional_scopes:
+          type: array
+          items:
+            type: string
+          description: Optional scopes this client may request. Omitted when the client has none.
+          example: ["reports:read"]
         skip_consent:
           type: boolean
           description: When true, authorize treats the user as already consented. prompt=consent still shows the page.
@@ -3699,14 +3712,20 @@ components:
       description: Request body for creating a scope
       example:
         name: "read"
+        label: "Read records"
         description: "Read access to resources"
         resource_server: "https://api.example.com"
         is_default: false
+        optional: true
       properties:
         name:
           type: string
           description: Scope name (must be unique)
           example: "read"
+        label:
+          type: string
+          description: Display label for an optional consent checkbox. Empty uses the scope name.
+          example: "Read records"
         description:
           type: string
           description: Human-readable description of the scope
@@ -3719,21 +3738,31 @@ components:
           type: boolean
           description: Whether this scope is automatically granted to new clients
           example: false
+        optional:
+          type: boolean
+          description: When true, this scope can be offered as a consent checkbox for clients that list it.
+          example: true
 
     Scope:
       type: object
       description: OAuth scope definition
       example:
         name: "read"
+        label: "Read records"
         description: "Read access to resources"
         resource_server: "https://api.example.com"
         is_default: false
+        optional: true
         created_at: "2026-06-16T10:00:00Z"
       properties:
         name:
           type: string
           description: Unique scope name
           example: "read"
+        label:
+          type: string
+          description: Display label for an optional consent checkbox
+          example: "Read records"
         description:
           type: string
           description: Human-readable description
@@ -3746,6 +3775,10 @@ components:
           type: boolean
           description: Whether this is a default scope
           example: false
+        optional:
+          type: boolean
+          description: When true, this scope can be offered as a consent checkbox
+          example: true
         created_at:
           type: string
           format: date-time

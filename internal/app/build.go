@@ -203,6 +203,7 @@ func Build(cfg *config.Config, db *database.DB, q queue.Queue, shared *redis.Cli
 	oauthHandler.SetOrgs(orgs)
 	access := service.NewAccessService(repository.NewRoleRepository(conn), resourceRepo, userRepo, repository.NewOrgRepository(conn))
 	oauthHandler.SetAccess(access)
+	oauthHandler.SetScopeRepo(scopeRepo)
 
 	clientSvc := service.NewClientService(clientRepo)
 	tokenSvc := service.NewTokenService(tokenRepo)
