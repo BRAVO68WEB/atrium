@@ -12,6 +12,7 @@ type Client struct {
 	RedirectURIs                               []string  `json:"redirect_uris"`
 	GrantTypes                                 []string  `json:"grant_types"`
 	Scopes                                     []string  `json:"scopes"`
+	OptionalScopes                             []string  `json:"optional_scopes,omitempty"`
 	TokenEndpointAuthMethod                    string    `json:"token_endpoint_auth_method"`
 	DPoPBoundAccessTokens                      bool      `json:"dpop_bound_access_tokens"`
 	RequirePushedAuthorizationRequests         bool      `json:"require_pushed_authorization_requests"`
@@ -247,9 +248,11 @@ type Consent struct {
 
 type Scope struct {
 	Name           string    `json:"name"`
+	Label          string    `json:"label,omitempty"`
 	Description    string    `json:"description,omitempty"`
 	ResourceServer string    `json:"resource_server,omitempty"`
 	IsDefault      bool      `json:"is_default"`
+	Optional       bool      `json:"optional,omitempty"`
 	CreatedAt      time.Time `json:"created_at"`
 }
 

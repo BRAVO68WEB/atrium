@@ -416,7 +416,7 @@ func (h *Handler) issueAuthorizationResponse(w http.ResponseWriter, r *http.Requ
 	var idToken string
 	var err error
 	if session != nil {
-		scopes, err = h.narrowScopes(session.UserID, orgID, scopes)
+		scopes, err = h.narrowScopes(session.UserID, orgID, client.ID, scopes)
 		if err != nil {
 			writeOAuthError(w, http.StatusInternalServerError, "server_error", "Failed to resolve scopes", state)
 			return

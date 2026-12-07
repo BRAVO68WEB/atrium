@@ -68,7 +68,13 @@ func previewCatalog() []previewPage {
 		{Name: "consent", Label: "Consent", Variants: []string{"", "actor"}, render: func(variant string) previewView {
 			extra := map[string]any{
 				"Username": "ada",
-				"Scopes":   []string{"openid", "profile", "email", "notes.read", "token_vault"},
+				"Scopes": []service.ConsentScope{
+					{Name: "openid", Label: service.ScopeLabel("openid")},
+					{Name: "profile", Label: service.ScopeLabel("profile")},
+					{Name: "email", Label: service.ScopeLabel("email")},
+					{Name: "notes.read", Label: "notes.read"},
+					{Name: "custom_a", Label: "Custom A", Description: "Reads custom records", Optional: true},
+				},
 			}
 			if variant == "actor" {
 				extra["ActorName"] = "Finance Agent"
@@ -130,7 +136,11 @@ func previewCatalog() []previewPage {
 			case "confirm":
 				extra["Confirm"] = true
 				extra["ClientName"] = "Field Notes"
-				extra["Scopes"] = []string{"openid", "profile", "token_vault"}
+				extra["Scopes"] = []service.ConsentScope{
+					{Name: "openid", Label: service.ScopeLabel("openid")},
+					{Name: "profile", Label: service.ScopeLabel("profile")},
+					{Name: "custom_a", Label: "Custom A", Description: "Reads custom records", Optional: true},
+				}
 			case "approved":
 				extra["Done"] = true
 				extra["Approved"] = true

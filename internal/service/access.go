@@ -265,8 +265,9 @@ func (s *AccessService) UserAccess(userID string) (models.UserAccess, error) {
 }
 
 // Narrow keeps identity scopes and drops any other scope the user does not hold.
+// keep lists custom optional scopes for this client. Those stay without a role grant.
 // A client-credentials call has an empty user id and is returned unchanged.
-func (s *AccessService) Narrow(userID, orgID string, scopes []string) ([]string, error) {
+func (s *AccessService) Narrow(userID, orgID string, scopes []string, keep ...string) ([]string, error) {
 	defer telemetry.Step("service.AccessService.Narrow")()
 	if s == nil || userID == "" {
 		return scopes, nil
@@ -282,6 +283,13 @@ func (s *AccessService) Narrow(userID, orgID string, scopes []string) ([]string,
 		}
 		held[scope] = struct{}{}
 	}
+	keepSet := map[string]struct{}{}
+	for _, name := range keep {
+		name = strings.TrimSpace(name)
+		if name != "" {
+			keepSet[name] = struct{}{}
+		}
+	}
 	out := make([]string, 0, len(scopes))
 	seen := map[string]struct{}{}
 	for _, scope := range scopes {
@@ -292,6 +300,11 @@ func (s *AccessService) Narrow(userID, orgID string, scopes []string) ([]string,
 			continue
 		}
 		if passThroughScope(scope) {
+			out = append(out, scope)
+			seen[scope] = struct{}{}
+			continue
+		}
+		if _, ok := keepSet[scope]; ok {
 			out = append(out, scope)
 			seen[scope] = struct{}{}
 			continue
@@ -388,10 +401,10 @@ func identityScope(scope string) bool {
 }
 
 // passThroughScope stays on the token without a role grant.
-// token_vault is chosen on the consent screen. scope_consent records that choice.
+// scope_consent records that the user saw the optional-scope choice.
 func passThroughScope(scope string) bool {
 	defer telemetry.Step("service.passThroughScope")()
-	return identityScope(scope) || scope == TokenVaultScope || scope == ScopeConsentClaim
+	return identityScope(scope) || scope == ScopeConsentClaim
 }
 
 func validRoleName(name string) bool {

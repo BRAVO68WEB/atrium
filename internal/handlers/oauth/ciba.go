@@ -86,7 +86,7 @@ func (h *Handler) HandleBCAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	scopes, err := service.AllowedScopes(r.Form.Get("scope"), client.Scopes)
+	scopes, err := service.AllowedScopes(r.Form.Get("scope"), h.allowList(client))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{
 			"error":             "invalid_scope",
@@ -277,7 +277,7 @@ func (h *Handler) HandleCIBAToken(w http.ResponseWriter, r *http.Request) {
 		userID = queueReq.UserID
 	}
 
-	scopes, err := h.narrowScopes(userID, "", cibaReq.Scopes)
+	scopes, err := h.narrowScopes(userID, "", cibaReq.ClientID, cibaReq.Scopes)
 	if err != nil {
 		writeTokenError(w, http.StatusInternalServerError, "server_error", "Failed to resolve scopes")
 		return

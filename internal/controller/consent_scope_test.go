@@ -28,39 +28,39 @@ import (
 )
 
 const consentRedirect = "http://localhost/cb"
+const consentScope = "openid profile custom_a reports:read"
 
 func TestConsentScopeSelection(t *testing.T) {
 	env := newConsentEnv(t)
 
 	page := env.get(t, "/consent?"+consentQuery("cli-checked", "s-checked"))
-	if !strings.Contains(page.body, "Provide agent access to Token Vault") || !uncheckedOptional(page.body) {
-		t.Fatalf("checkbox %s", page.body)
-	}
-	if !strings.Contains(page.body, "Sign you in") || strings.Contains(page.body, `name="optional_scope" value="openid"`) {
-		t.Fatalf("baseline rendered as a choice %s", page.body)
-	}
+	assertOptionalForm(t, page.body)
 
-	checked := env.approve(t, "cli-checked", "s-checked", []string{"token_vault"})
-	assertScope(t, checked, true, true)
+	checked := env.approve(t, "cli-checked", "s-checked", []string{"custom_a", "reports:read"})
+	assertIssued(t, checked, "openid profile custom_a reports:read", true)
 	env.refreshKeepsClaim(t, "cli-checked", checked.refresh)
 
 	smaller := env.authorize(t, "cli-checked", "openid", "s-smaller")
-	assertScope(t, smaller, false, false)
+	assertIssued(t, smaller, "openid", false)
 
 	unchecked := env.approve(t, "cli-open", "s-open", nil)
-	assertScope(t, unchecked, false, true)
-	if !scopeHas(unchecked.scope, "openid") {
-		t.Fatalf("baseline missing %q", unchecked.scope)
-	}
+	assertIssued(t, unchecked, "openid profile", true)
 	env.refreshKeepsClaim(t, "cli-open", unchecked.refresh)
 
-	tampered := env.approve(t, "cli-tamper", "s-tamper", []string{"admin", "token_vault"})
-	assertScope(t, tampered, true, true)
-	if scopeHas(tampered.scope, "admin") || claimHas(t, tampered.access, "admin") {
+	some := env.approve(t, "cli-some", "s-some", []string{"reports:read"})
+	assertIssued(t, some, "openid profile reports:read", true)
+	someSaved, err := env.consents.Get(env.userID, "cli-some")
+	if err != nil || scopeListHas(someSaved.Scopes, "custom_a") || !scopeListHas(someSaved.Scopes, "reports:read") || !scopeListHas(someSaved.Scopes, service.ScopeConsentClaim) {
+		t.Fatalf("partial grant %v err=%v", someSaved, err)
+	}
+
+	tampered := env.approve(t, "cli-tamper", "s-tamper", []string{"admin", "unknown", "openid", "custom_a"})
+	assertIssued(t, tampered, "openid profile custom_a", true)
+	if scopeHas(tampered.scope, "admin") || scopeHas(tampered.scope, "unknown") || claimHas(t, tampered.access, "admin") {
 		t.Fatalf("tampered scope issued %q", tampered.scope)
 	}
 	saved, err := env.consents.Get(env.userID, "cli-tamper")
-	if err != nil || scopeListHas(saved.Scopes, "admin") || !scopeListHas(saved.Scopes, service.ScopeConsentClaim) {
+	if err != nil || scopeListHas(saved.Scopes, "admin") || scopeListHas(saved.Scopes, "unknown") || scopeListHas(saved.Scopes, "reports:read") || !scopeListHas(saved.Scopes, service.ScopeConsentClaim) || !scopeListHas(saved.Scopes, "openid") {
 		t.Fatalf("stored grant %v err=%v", saved, err)
 	}
 
@@ -73,13 +73,11 @@ func TestConsentScopeSelection(t *testing.T) {
 	}
 
 	devicePage := env.get(t, "/device?user_code=OPEN-CODE")
-	if !uncheckedOptional(devicePage.body) {
-		t.Fatalf("device checkbox %s", devicePage.body)
-	}
+	assertOptionalForm(t, devicePage.body)
 	deviceOff := env.device(t, "OPEN-CODE", "dev-open", nil)
-	assertScope(t, deviceOff, false, true)
-	deviceOn := env.device(t, "VAULT-CODE", "dev-on", []string{"token_vault"})
-	assertScope(t, deviceOn, true, true)
+	assertIssued(t, deviceOff, "openid profile", true)
+	deviceSome := env.device(t, "SOME-CODE", "dev-some", []string{"custom_a"})
+	assertIssued(t, deviceSome, "openid profile custom_a", true)
 
 	deviceDeny := env.postDevice(t, "DENY-CODE", "deny", nil)
 	if deviceDeny.code != http.StatusOK || !strings.Contains(deviceDeny.body, "Request denied") {
@@ -123,6 +121,9 @@ func newConsentEnv(t *testing.T) *consentEnv {
 	cfg.Security.AccessTokenFormat = "jwt"
 	cfg.Security.Issuer = "https://issuer.example"
 	cfg.Security.MFA.Required = false
+	cfg.OIDC.OptionalScopes = []config.OptionalScopeConfig{
+		{Name: "custom_a", Label: "Custom A", Description: "Reads custom records"},
+	}
 	userRepo := repository.NewUserRepository(db)
 	totpSvc := service.NewTOTPService(userRepo, &cfg.Security.MFA)
 	users := service.NewUserService(userRepo, totpSvc, &cfg.Security, passhash.Bcrypt(0))
@@ -135,8 +136,13 @@ func newConsentEnv(t *testing.T) *consentEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
+	scopes := repository.NewScopeRepository(db)
+	if err := scopes.Create(&models.Scope{Name: "reports:read", Label: "Read reports", Optional: true}); err != nil {
+		t.Fatal(err)
+	}
 	oauthH := oauth.NewHandler(clients, userRepo, tokens, repository.NewAuthCodeRepository(db), devices, nil, nil, consents, nil, nil, nil, cfg, queue.NewMemoryQueue(16), oidcH, users, sessions, nil, nil)
 	oauthH.SetAccess(service.NewAccessService(repository.NewRoleRepository(db), nil, nil, nil))
+	oauthH.SetScopeRepo(scopes)
 	web, err := NewWebController(users, totpSvc, nil, cfg, root.TemplateFS, oauthH)
 	if err != nil {
 		t.Fatal(err)
@@ -147,23 +153,25 @@ func newConsentEnv(t *testing.T) *consentEnv {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	for _, id := range []string{"cli-checked", "cli-open", "cli-tamper", "cli-deny", "cli-device"} {
+	clientScopes := []string{"openid", "profile", "custom_a", "reports:read"}
+	optionalScopes := []string{"custom_a", "reports:read", "openid"}
+	for _, id := range []string{"cli-checked", "cli-open", "cli-some", "cli-tamper", "cli-deny", "cli-device"} {
 		grants := []string{"authorization_code", "refresh_token"}
 		if id == "cli-device" {
 			grants = append(grants, "urn:ietf:params:oauth:grant-type:device_code")
 		}
 		if err := clients.Create(&models.Client{
 			ID: id, Name: "Agent", RedirectURIs: []string{consentRedirect},
-			GrantTypes: grants, Scopes: []string{"openid", "token_vault"},
+			GrantTypes: grants, Scopes: clientScopes, OptionalScopes: optionalScopes,
 			TokenEndpointAuthMethod: "none", CreatedAt: now, UpdatedAt: now,
 		}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, dc := range []*models.DeviceCode{
-		{DeviceCode: "dev-open", UserCode: "OPEN-CODE", ClientID: "cli-device", Scopes: []string{"openid", "token_vault"}, Status: "pending", ExpiresAt: now.Add(time.Hour), Interval: 5},
-		{DeviceCode: "dev-on", UserCode: "VAULT-CODE", ClientID: "cli-device", Scopes: []string{"openid", "token_vault"}, Status: "pending", ExpiresAt: now.Add(time.Hour), Interval: 5},
-		{DeviceCode: "dev-deny", UserCode: "DENY-CODE", ClientID: "cli-device", Scopes: []string{"openid", "token_vault"}, Status: "pending", ExpiresAt: now.Add(time.Hour), Interval: 5},
+		{DeviceCode: "dev-open", UserCode: "OPEN-CODE", ClientID: "cli-device", Scopes: clientScopes, Status: "pending", ExpiresAt: now.Add(time.Hour), Interval: 5},
+		{DeviceCode: "dev-some", UserCode: "SOME-CODE", ClientID: "cli-device", Scopes: clientScopes, Status: "pending", ExpiresAt: now.Add(time.Hour), Interval: 5},
+		{DeviceCode: "dev-deny", UserCode: "DENY-CODE", ClientID: "cli-device", Scopes: clientScopes, Status: "pending", ExpiresAt: now.Add(time.Hour), Interval: 5},
 	} {
 		if err := devices.Save(dc); err != nil {
 			t.Fatal(err)
@@ -271,7 +279,7 @@ func (e *consentEnv) postConsent(t *testing.T, clientID, state, action string, o
 		"client_id":     {clientID},
 		"redirect_uri":  {consentRedirect},
 		"response_type": {"code"},
-		"scope":         {"openid token_vault"},
+		"scope":         {consentScope},
 		"state":         {state},
 		"action":        {action},
 	}
@@ -331,7 +339,7 @@ type pageResult struct {
 func consentQuery(clientID, state string) string {
 	q := url.Values{
 		"client_id": {clientID}, "redirect_uri": {consentRedirect},
-		"response_type": {"code"}, "scope": {"openid token_vault"}, "state": {state},
+		"response_type": {"code"}, "scope": {consentScope}, "state": {state},
 	}
 	return q.Encode()
 }
@@ -354,13 +362,13 @@ func decodeIssued(t *testing.T, resp pageResult) issuedToken {
 	return issuedToken{access: access, refresh: refresh, scope: scope}
 }
 
-func assertScope(t *testing.T, tok issuedToken, vault bool, consented bool) {
+func assertIssued(t *testing.T, tok issuedToken, want string, consented bool) {
 	t.Helper()
 	if scopeHas(tok.scope, service.ScopeConsentClaim) {
 		t.Fatalf("public scope includes marker %q", tok.scope)
 	}
-	if scopeHas(tok.scope, service.TokenVaultScope) != vault || claimHas(t, tok.access, service.TokenVaultScope) != vault {
-		t.Fatalf("token_vault present=%v scope %q claim %q", vault, tok.scope, claimString(t, tok.access, "scope"))
+	if tok.scope != want || claimString(t, tok.access, "scope") != want {
+		t.Fatalf("scope %q claim %q want %q", tok.scope, claimString(t, tok.access, "scope"), want)
 	}
 	got := claimString(t, tok.access, service.ScopeConsentClaim)
 	if consented && got != service.ScopeConsentValue {
@@ -368,6 +376,25 @@ func assertScope(t *testing.T, tok issuedToken, vault bool, consented bool) {
 	}
 	if !consented && got != "" {
 		t.Fatalf("unexpected consent claim %q", got)
+	}
+}
+
+func assertOptionalForm(t *testing.T, body string) {
+	t.Helper()
+	if !strings.Contains(body, "Custom A") || !strings.Contains(body, "Reads custom records") || !strings.Contains(body, "Read reports") {
+		t.Fatalf("labels %s", body)
+	}
+	if strings.Count(body, `class="grant-desc"`) != 1 {
+		t.Fatalf("description count %s", body)
+	}
+	if strings.Count(body, `name="optional_scope"`) != 2 || !strings.Contains(body, `value="custom_a">`) || !strings.Contains(body, `value="reports:read">`) {
+		t.Fatalf("checkboxes %s", body)
+	}
+	if strings.Contains(body, " checked") || strings.Contains(body, `value="openid"`) || strings.Contains(body, `value="profile"`) {
+		t.Fatalf("baseline or checked box %s", body)
+	}
+	if !strings.Contains(body, "Sign you in") {
+		t.Fatalf("baseline label %s", body)
 	}
 }
 
@@ -386,10 +413,6 @@ func claimString(t *testing.T, access, name string) string {
 	claims := parsed.Claims.(jwt.MapClaims)
 	value, _ := claims[name].(string)
 	return value
-}
-
-func uncheckedOptional(body string) bool {
-	return strings.Contains(body, `name="optional_scope" value="token_vault">`)
 }
 
 func scopeHas(scope, want string) bool {

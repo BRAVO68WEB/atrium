@@ -36,6 +36,7 @@ type Handler struct {
 	cibaRepo     *repository.CIBARepository
 	parRepo      *repository.PARRepository
 	consentRepo  *repository.ConsentRepository
+	scopeRepo    *repository.ScopeRepository
 	dpopSvc      *service.DPoPService
 	mtlsSvc      *service.MTLSService
 	jarSvc       *service.JARService

@@ -142,7 +142,7 @@ func (h *Handler) handleAuthorizationCodeToken(w http.ResponseWriter, r *http.Re
 
 	tokenType := boundTokenType(client)
 	orgSlug := h.orgSlug(authCode.OrgID)
-	scopes, err := h.narrowScopes(authCode.UserID, authCode.OrgID, authCode.Scopes)
+	scopes, err := h.narrowScopes(authCode.UserID, authCode.OrgID, authCode.ClientID, authCode.Scopes)
 	if err != nil {
 		writeTokenError(w, http.StatusInternalServerError, "server_error", "Failed to resolve scopes")
 		return

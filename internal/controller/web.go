@@ -58,9 +58,7 @@ func (c *WebController) Templates() *template.Template {
 func ParseTemplates(templateFS embed.FS, overlayDir string) (*template.Template, error) {
 	defer telemetry.Step("controller.ParseTemplates")()
 	funcMap := template.FuncMap{
-		"split":         strings.Split,
-		"scopeLabel":    service.ScopeLabel,
-		"scopeOptional": service.OptionalScope,
+		"split": strings.Split,
 	}
 	tmpl, err := template.New("").Funcs(funcMap).ParseFS(templateFS, "internal/templates/*.html")
 	if err != nil {
@@ -1274,9 +1272,16 @@ func (c *WebController) HandleConsentPage(w http.ResponseWriter, r *http.Request
 	if id := params["requested_actor"]; id != "" && c.oauthHandler != nil {
 		actorName = c.oauthHandler.ClientName(id)
 	}
+	fields := strings.Fields(params["scope"])
+	var scopes []service.ConsentScope
+	if c.oauthHandler != nil {
+		scopes = c.oauthHandler.PresentScopes(params["client_id"], fields)
+	} else {
+		scopes = service.PresentConsentScopes(fields, nil, nil)
+	}
 	c.renderPage(w, r, "consent.html", "Authorize", "Authorize Access", params, map[string]any{
 		"Username":  session.Username,
-		"Scopes":    service.PublicScopes(strings.Fields(params["scope"])),
+		"Scopes":    scopes,
 		"ActorName": actorName,
 	})
 }
@@ -1341,10 +1346,16 @@ func (c *WebController) HandleConsent(w http.ResponseWriter, r *http.Request) {
 	// Only the scopes the user accepted are stored and sent back to authorize.
 	clientID := params["client_id"]
 	requested := strings.Fields(params["scope"])
-	granted := service.GrantScopes(requested, r.PostForm["optional_scope"])
+	granted := requested
+	mark := false
+	if c.oauthHandler != nil {
+		granted, mark = c.oauthHandler.ChooseScopes(clientID, requested, r.PostForm["optional_scope"])
+	} else {
+		granted = service.GrantScopes(requested, r.PostForm["optional_scope"], nil)
+	}
 	if c.oauthHandler != nil && clientID != "" && len(requested) > 0 {
 		saved := append([]string{}, granted...)
-		if service.IncludesOptional(requested) {
+		if mark {
 			saved = service.WithScopeConsent(saved)
 		}
 		_ = c.oauthHandler.SaveConsent(session.UserID, clientID, saved)

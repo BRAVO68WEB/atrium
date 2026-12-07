@@ -3,25 +3,26 @@ package service
 import (
 	"strings"
 	"testing"
+
+	"github.com/bravo68web/atrium/internal/models"
 )
 
 func TestGrantScopesKeepsBaselineAndCheckedOptional(t *testing.T) {
-	requested := []string{"openid", "profile", "token_vault", ScopeConsentClaim, "token_vault", ""}
-	checked := GrantScopes(requested, []string{" token_vault ", "admin"})
-	if strings.Join(checked, " ") != "openid profile token_vault" {
+	optional := []string{"custom_a", "reports:read", "openid"}
+	requested := []string{"openid", "profile", "custom_a", "reports:read", ScopeConsentClaim, "custom_a", ""}
+	checked := GrantScopes(requested, []string{" custom_a ", "reports:read", "admin"}, optional)
+	if strings.Join(checked, " ") != "openid profile custom_a reports:read" {
 		t.Fatalf("checked %v", checked)
 	}
-	unchecked := GrantScopes(requested, []string{"admin"})
+	unchecked := GrantScopes(requested, []string{"admin", "unknown"}, optional)
 	if strings.Join(unchecked, " ") != "openid profile" {
 		t.Fatalf("unchecked %v", unchecked)
 	}
-	if OptionalScope("openid") || !OptionalScope(TokenVaultScope) {
-		t.Fatal("optional set")
+	some := GrantScopes(requested, []string{"openid", "reports:read"}, optional)
+	if strings.Join(some, " ") != "openid profile reports:read" {
+		t.Fatalf("some %v", some)
 	}
-	if ScopeLabel(TokenVaultScope) != "Provide agent access to Token Vault" {
-		t.Fatalf("label %s", ScopeLabel(TokenVaultScope))
-	}
-	if !IncludesOptional(requested) || IncludesOptional([]string{"openid"}) {
+	if IncludesOptional(requested, optional) != true || IncludesOptional([]string{"openid", "profile"}, optional) {
 		t.Fatal("includes optional")
 	}
 	marked := WithScopeConsent(append([]string{}, unchecked...))
@@ -41,5 +42,65 @@ func TestGrantScopesKeepsBaselineAndCheckedOptional(t *testing.T) {
 	}
 	if PublicScopes(nil) != nil {
 		t.Fatal("nil scopes changed")
+	}
+}
+
+func TestOptionalCatalogMergesConfigAndRows(t *testing.T) {
+	configured := []OptionalDef{
+		{Name: " custom_a ", Label: " Custom A ", Description: "Reads custom records"},
+		{Name: "openid", Label: "Should not be optional"},
+		{Name: "reports:read", Label: "From config", Description: "Config description"},
+		{Name: "", Label: "blank"},
+	}
+	rows := []*models.Scope{
+		{Name: "reports:read", Label: "Read reports", Description: "", Optional: true},
+		{Name: "custom_a", Label: "", Description: "From the database", Optional: true},
+		{Name: "notes.read", Label: "Notes", Optional: false},
+		{Name: "openid", Label: "Sign-in", Optional: true},
+		{Name: ScopeConsentClaim, Label: "marker", Optional: true},
+		nil,
+	}
+	catalog := MergeOptionalCatalog(configured, rows)
+	if len(catalog) != 2 {
+		t.Fatalf("catalog %#v", catalog)
+	}
+	custom := catalog["custom_a"]
+	if custom.Label != "Custom A" || custom.Description != "From the database" {
+		t.Fatalf("custom %#v", custom)
+	}
+	reports := catalog["reports:read"]
+	if reports.Label != "Read reports" || reports.Description != "Config description" {
+		t.Fatalf("reports %#v", reports)
+	}
+	names := OptionalNames([]string{"openid", "custom_a", "missing", "reports:read", "custom_a"}, catalog)
+	if strings.Join(names, " ") != "custom_a reports:read" {
+		t.Fatalf("names %v", names)
+	}
+	rowsShown := PresentConsentScopes(
+		[]string{"openid", "profile", "custom_a", "reports:read", "notes.read", ScopeConsentClaim},
+		names,
+		catalog,
+	)
+	if len(rowsShown) != 5 {
+		t.Fatalf("rows %#v", rowsShown)
+	}
+	if rowsShown[0].Optional || rowsShown[0].Label != "Sign you in" || rowsShown[0].Name != "openid" {
+		t.Fatalf("baseline %#v", rowsShown[0])
+	}
+	if !rowsShown[2].Optional || rowsShown[2].Label != "Custom A" || rowsShown[2].Description != "From the database" {
+		t.Fatalf("custom row %#v", rowsShown[2])
+	}
+	if !rowsShown[3].Optional || rowsShown[3].Description != "Config description" || rowsShown[3].Label != "Read reports" {
+		t.Fatalf("reports row %#v", rowsShown[3])
+	}
+	if rowsShown[4].Optional || rowsShown[4].Name != "notes.read" {
+		t.Fatalf("plain row %#v", rowsShown[4])
+	}
+	allowed := AllowList([]string{"openid", "profile"}, []string{"custom_a", "openid"})
+	if strings.Join(allowed, " ") != "openid profile custom_a" {
+		t.Fatalf("allow %v", allowed)
+	}
+	if strings.Join(AllowList([]string{"openid"}, nil), " ") != "openid" {
+		t.Fatal("empty optional list changed the allow list")
 	}
 }

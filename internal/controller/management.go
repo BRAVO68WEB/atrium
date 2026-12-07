@@ -186,6 +186,7 @@ func (c *ManagementController) HandleCreateClient(w http.ResponseWriter, r *http
 		RedirectURIs                               []string `json:"redirect_uris"`
 		GrantTypes                                 []string `json:"grant_types"`
 		Scopes                                     []string `json:"scopes"`
+		OptionalScopes                             []string `json:"optional_scopes"`
 		TokenEndpointAuthMethod                    string   `json:"token_endpoint_auth_method"`
 		DPoPBoundAccessTokens                      bool     `json:"dpop_bound_access_tokens"`
 		RequirePushedAuthorizationRequests         bool     `json:"require_pushed_authorization_requests"`
@@ -222,6 +223,7 @@ func (c *ManagementController) HandleCreateClient(w http.ResponseWriter, r *http
 		RedirectURIs:                          req.RedirectURIs,
 		GrantTypes:                            req.GrantTypes,
 		Scopes:                                req.Scopes,
+		OptionalScopes:                        req.OptionalScopes,
 		TokenEndpointAuthMethod:               req.TokenEndpointAuthMethod,
 		DPoPBoundAccessTokens:                 req.DPoPBoundAccessTokens,
 		RequirePushedAuthorizationRequests:    req.RequirePushedAuthorizationRequests,
@@ -277,29 +279,30 @@ func (c *ManagementController) HandleUpdateClient(w http.ResponseWriter, r *http
 	}
 
 	var req struct {
-		Name                                       string   `json:"name"`
-		RedirectURIs                               []string `json:"redirect_uris"`
-		GrantTypes                                 []string `json:"grant_types"`
-		Scopes                                     []string `json:"scopes"`
-		TokenEndpointAuthMethod                    string   `json:"token_endpoint_auth_method"`
-		DPoPBoundAccessTokens                      bool     `json:"dpop_bound_access_tokens"`
-		RequirePushedAuthorizationRequests         bool     `json:"require_pushed_authorization_requests"`
-		BackchannelTokenDeliveryMode               string   `json:"backchannel_token_delivery_mode"`
-		BackchannelClientNotificationEndpoint      string   `json:"backchannel_client_notification_endpoint"`
-		BackchannelAuthenticationRequestSigningAlg string   `json:"backchannel_authentication_request_signing_alg"`
-		BackchannelLogoutURI                       string   `json:"backchannel_logout_uri"`
-		BackchannelLogoutSessionRequired           *bool    `json:"backchannel_logout_session_required"`
-		PostLogoutRedirectURIs                     []string `json:"post_logout_redirect_uris"`
-		DCREnabled                                 *bool    `json:"dcr_enabled"`
-		CIMDEnabled                                *bool    `json:"cimd_enabled"`
-		SkipConsent                                *bool    `json:"skip_consent"`
-		SubjectType                                string   `json:"subject_type"`
-		SectorIdentifierURI                        *string  `json:"sector_identifier_uri"`
-		JWKS                                       *string  `json:"jwks"`
-		IDTokenEncryptedResponseAlg                *string  `json:"id_token_encrypted_response_alg"`
-		IDTokenEncryptedResponseEnc                *string  `json:"id_token_encrypted_response_enc"`
-		UserinfoEncryptedResponseAlg               *string  `json:"userinfo_encrypted_response_alg"`
-		UserinfoEncryptedResponseEnc               *string  `json:"userinfo_encrypted_response_enc"`
+		Name                                       string    `json:"name"`
+		RedirectURIs                               []string  `json:"redirect_uris"`
+		GrantTypes                                 []string  `json:"grant_types"`
+		Scopes                                     []string  `json:"scopes"`
+		OptionalScopes                             *[]string `json:"optional_scopes"`
+		TokenEndpointAuthMethod                    string    `json:"token_endpoint_auth_method"`
+		DPoPBoundAccessTokens                      bool      `json:"dpop_bound_access_tokens"`
+		RequirePushedAuthorizationRequests         bool      `json:"require_pushed_authorization_requests"`
+		BackchannelTokenDeliveryMode               string    `json:"backchannel_token_delivery_mode"`
+		BackchannelClientNotificationEndpoint      string    `json:"backchannel_client_notification_endpoint"`
+		BackchannelAuthenticationRequestSigningAlg string    `json:"backchannel_authentication_request_signing_alg"`
+		BackchannelLogoutURI                       string    `json:"backchannel_logout_uri"`
+		BackchannelLogoutSessionRequired           *bool     `json:"backchannel_logout_session_required"`
+		PostLogoutRedirectURIs                     []string  `json:"post_logout_redirect_uris"`
+		DCREnabled                                 *bool     `json:"dcr_enabled"`
+		CIMDEnabled                                *bool     `json:"cimd_enabled"`
+		SkipConsent                                *bool     `json:"skip_consent"`
+		SubjectType                                string    `json:"subject_type"`
+		SectorIdentifierURI                        *string   `json:"sector_identifier_uri"`
+		JWKS                                       *string   `json:"jwks"`
+		IDTokenEncryptedResponseAlg                *string   `json:"id_token_encrypted_response_alg"`
+		IDTokenEncryptedResponseEnc                *string   `json:"id_token_encrypted_response_enc"`
+		UserinfoEncryptedResponseAlg               *string   `json:"userinfo_encrypted_response_alg"`
+		UserinfoEncryptedResponseEnc               *string   `json:"userinfo_encrypted_response_enc"`
 	}
 
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -318,6 +321,9 @@ func (c *ManagementController) HandleUpdateClient(w http.ResponseWriter, r *http
 	}
 	if req.Scopes != nil {
 		existing.Scopes = req.Scopes
+	}
+	if req.OptionalScopes != nil {
+		existing.OptionalScopes = *req.OptionalScopes
 	}
 	if req.TokenEndpointAuthMethod != "" {
 		existing.TokenEndpointAuthMethod = req.TokenEndpointAuthMethod
@@ -853,9 +859,11 @@ func (c *ManagementController) HandleCreateScope(w http.ResponseWriter, r *http.
 	defer telemetry.Step("controller.ManagementController.HandleCreateScope")()
 	var req struct {
 		Name           string `json:"name"`
+		Label          string `json:"label"`
 		Description    string `json:"description"`
 		ResourceServer string `json:"resource_server"`
 		IsDefault      bool   `json:"is_default"`
+		Optional       bool   `json:"optional"`
 	}
 
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -870,9 +878,11 @@ func (c *ManagementController) HandleCreateScope(w http.ResponseWriter, r *http.
 
 	scope := &models.Scope{
 		Name:           req.Name,
+		Label:          req.Label,
 		Description:    req.Description,
 		ResourceServer: req.ResourceServer,
 		IsDefault:      req.IsDefault,
+		Optional:       req.Optional,
 	}
 
 	if err := c.scopeRepo.Create(scope); err != nil {

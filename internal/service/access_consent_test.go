@@ -18,11 +18,19 @@ func TestConsentScopesStayOnTheToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	access := NewAccessService(repository.NewRoleRepository(db), nil, nil, nil)
-	got, err := access.Narrow("user-1", "", []string{"openid", TokenVaultScope, ScopeConsentClaim, "projects:read"})
+	requested := []string{"openid", "custom_a", ScopeConsentClaim, "projects:read"}
+	got, err := access.Narrow("user-1", "", requested, "custom_a")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if joinScopes(got) != "openid token_vault scope_consent" {
+	if joinScopes(got) != "openid custom_a scope_consent" {
 		t.Fatalf("narrow %v", got)
+	}
+	dropped, err := access.Narrow("user-1", "", requested)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if joinScopes(dropped) != "openid scope_consent" {
+		t.Fatalf("dropped %v", dropped)
 	}
 }

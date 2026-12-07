@@ -324,17 +324,26 @@ type RabbitMQConfig struct {
 	Queue    string `yaml:"queue"`
 }
 
+// OptionalScopeConfig is one admin-defined consent checkbox.
+// Name is the scope string. Label is the checkbox text. Description is optional.
+type OptionalScopeConfig struct {
+	Name        string `yaml:"name"`
+	Label       string `yaml:"label"`
+	Description string `yaml:"description,omitempty"`
+}
+
 type OIDCConfig struct {
-	Issuer               string         `yaml:"issuer"`
-	SigningKey           string         `yaml:"signing_key"`
-	SupportedScopes      []string       `yaml:"supported_scopes"`
-	SupportedClaims      []string       `yaml:"supported_claims"`
-	SupportedGrantTypes  []string       `yaml:"supported_grant_types"`
-	SupportedAuthMethods []string       `yaml:"supported_auth_methods"`
-	ClaimMappings        []ClaimMapping `yaml:"claim_mappings"`
-	KeyRotationInterval  time.Duration  `yaml:"key_rotation_interval"`
-	KeyRetain            time.Duration  `yaml:"key_retain"`
-	PairwiseSalt         string         `yaml:"pairwise_salt"`
+	Issuer               string                `yaml:"issuer"`
+	SigningKey           string                `yaml:"signing_key"`
+	SupportedScopes      []string              `yaml:"supported_scopes"`
+	OptionalScopes       []OptionalScopeConfig `yaml:"optional_scopes,omitempty"`
+	SupportedClaims      []string              `yaml:"supported_claims"`
+	SupportedGrantTypes  []string              `yaml:"supported_grant_types"`
+	SupportedAuthMethods []string              `yaml:"supported_auth_methods"`
+	ClaimMappings        []ClaimMapping        `yaml:"claim_mappings"`
+	KeyRotationInterval  time.Duration         `yaml:"key_rotation_interval"`
+	KeyRetain            time.Duration         `yaml:"key_retain"`
+	PairwiseSalt         string                `yaml:"pairwise_salt"`
 }
 
 func DefaultConfig() *Config {
@@ -641,6 +650,29 @@ func (c *Config) Normalize() {
 		c.AAuth.ResourceMode = "as"
 	}
 	c.normalizeXAA()
+	c.normalizeOptionalScopes()
+}
+
+func (c *Config) normalizeOptionalScopes() {
+	if c == nil || len(c.OIDC.OptionalScopes) == 0 {
+		return
+	}
+	out := make([]OptionalScopeConfig, 0, len(c.OIDC.OptionalScopes))
+	seen := map[string]struct{}{}
+	for _, item := range c.OIDC.OptionalScopes {
+		item.Name = strings.TrimSpace(item.Name)
+		item.Label = strings.TrimSpace(item.Label)
+		item.Description = strings.TrimSpace(item.Description)
+		if item.Name == "" {
+			continue
+		}
+		if _, ok := seen[item.Name]; ok {
+			continue
+		}
+		seen[item.Name] = struct{}{}
+		out = append(out, item)
+	}
+	c.OIDC.OptionalScopes = out
 }
 
 // ValidatePush checks the interaction floor when push devices are on.

@@ -387,7 +387,9 @@ func (db *DB) Migrate() error {
 			description TEXT,
 			resource_server TEXT,
 			is_default INTEGER DEFAULT 0,
-			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+			label TEXT,
+			optional INTEGER NOT NULL DEFAULT 0
 		)`,
 
 		// Resource servers (RFC 8707)
@@ -557,6 +559,9 @@ func (db *DB) Migrate() error {
 		`ALTER TABLE pushed_auth_requests ADD COLUMN used INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE users ADD COLUMN migration_pending INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE clients ADD COLUMN skip_consent INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE clients ADD COLUMN optional_scopes TEXT NOT NULL DEFAULT '[]'`,
+		`ALTER TABLE scopes ADD COLUMN label TEXT`,
+		`ALTER TABLE scopes ADD COLUMN optional INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE sessions ADD COLUMN migration_password INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE access_tokens ADD COLUMN id TEXT`,
 	}

@@ -19,7 +19,7 @@
             <input type="hidden" name="user_code" value="{{.UserCode}}">
             {{if .Scopes}}
             <ul class="grant">
-                {{range .Scopes}}<li>{{if scopeOptional .}}<label class="grant-choice"><input type="checkbox" name="optional_scope" value="{{.}}"><span class="grant-label">{{scopeLabel .}}</span></label>{{else}}<span class="grant-label">{{scopeLabel .}}</span>{{end}}<span class="grant-id">{{.}}</span></li>{{end}}
+                {{range .Scopes}}<li>{{if .Optional}}<label class="grant-choice"><input type="checkbox" name="optional_scope" value="{{.Name}}"><span><span class="grant-label">{{.Label}}</span>{{if .Description}}<span class="grant-desc">{{.Description}}</span>{{end}}</span></label>{{else}}<span class="grant-label">{{.Label}}</span>{{end}}<span class="grant-id">{{.Name}}</span></li>{{end}}
             </ul>
             {{end}}
             <div class="buttons">

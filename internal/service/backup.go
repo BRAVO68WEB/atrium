@@ -775,8 +775,8 @@ func (b *Backup) upsertClient(q database.SQL, client models.Client) error {
 		subject_type, sector_identifier_uri,
 		id_token_encrypted_response_alg, id_token_encrypted_response_enc,
 		userinfo_encrypted_response_alg, userinfo_encrypted_response_enc,
-		created_at, updated_at, org_id, skip_consent)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		created_at, updated_at, org_id, skip_consent, optional_scopes)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET secret = excluded.secret, name = excluded.name,
 		redirect_uris = excluded.redirect_uris, grant_types = excluded.grant_types, scopes = excluded.scopes,
 		token_endpoint_auth_method = excluded.token_endpoint_auth_method,
@@ -797,7 +797,8 @@ func (b *Backup) upsertClient(q database.SQL, client models.Client) error {
 		id_token_encrypted_response_enc = excluded.id_token_encrypted_response_enc,
 		userinfo_encrypted_response_alg = excluded.userinfo_encrypted_response_alg,
 		userinfo_encrypted_response_enc = excluded.userinfo_encrypted_response_enc,
-		org_id = excluded.org_id, skip_consent = excluded.skip_consent`,
+		org_id = excluded.org_id, skip_consent = excluded.skip_consent,
+		optional_scopes = excluded.optional_scopes`,
 		client.ID, secret, client.Name, jsonList(client.RedirectURIs), jsonList(client.GrantTypes), jsonList(client.Scopes),
 		client.TokenEndpointAuthMethod, bit(client.DPoPBoundAccessTokens),
 		bit(client.RequirePushedAuthorizationRequests), client.BackchannelTokenDeliveryMode,
@@ -808,7 +809,7 @@ func (b *Backup) upsertClient(q database.SQL, client models.Client) error {
 		subject, client.SectorIdentifierURI,
 		client.IDTokenEncryptedResponseAlg, client.IDTokenEncryptedResponseEnc,
 		client.UserinfoEncryptedResponseAlg, client.UserinfoEncryptedResponseEnc,
-		created, updated, client.OrgID, bit(client.SkipConsent))
+		created, updated, client.OrgID, bit(client.SkipConsent), jsonList(client.OptionalScopes))
 	return err
 }
 
@@ -838,11 +839,12 @@ func upsertScope(q database.SQL, row models.Scope) error {
 	if created.IsZero() {
 		created = time.Now().UTC()
 	}
-	_, err := q.Exec(`INSERT INTO scopes (name, description, resource_server, is_default, created_at)
-		VALUES (?, ?, ?, ?, ?)
+	_, err := q.Exec(`INSERT INTO scopes (name, description, resource_server, is_default, created_at, label, optional)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (name) DO UPDATE SET description = excluded.description,
-		resource_server = excluded.resource_server, is_default = excluded.is_default`,
-		row.Name, row.Description, row.ResourceServer, bit(row.IsDefault), created)
+		resource_server = excluded.resource_server, is_default = excluded.is_default,
+		label = excluded.label, optional = excluded.optional`,
+		row.Name, row.Description, row.ResourceServer, bit(row.IsDefault), created, row.Label, bit(row.Optional))
 	return err
 }
 
