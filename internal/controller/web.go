@@ -1346,7 +1346,7 @@ func (c *WebController) HandleConsent(w http.ResponseWriter, r *http.Request) {
 	// Only the scopes the user accepted are stored and sent back to authorize.
 	clientID := params["client_id"]
 	requested := strings.Fields(params["scope"])
-	granted := requested
+	var granted []string
 	mark := false
 	if c.oauthHandler != nil {
 		granted, mark = c.oauthHandler.ChooseScopes(clientID, requested, r.PostForm["optional_scope"])
