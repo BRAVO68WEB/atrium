@@ -299,7 +299,7 @@ func (h *Handler) HandleDeviceToken(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if containsScope(dc.Scopes, "openid") && h.oidcHandler != nil {
-		idToken, err := h.oidcHandler.CreateIDToken(r.Context(), dc.ClientID, userID, "", dc.Scopes, oidc.IDTokenExtra{SID: dc.SessionID, AuthTime: dc.AuthTime})
+		idToken, err := h.oidcHandler.CreateIDToken(r.Context(), dc.ClientID, userID, "", service.PublicScopes(dc.Scopes), oidc.IDTokenExtra{SID: dc.SessionID, AuthTime: dc.AuthTime})
 		if err != nil {
 			writeTokenError(w, http.StatusInternalServerError, "server_error", "Failed to create ID token")
 			return
@@ -369,8 +369,18 @@ func (h *Handler) HandleDeviceVerification(w http.ResponseWriter, r *http.Reques
 		h.renderDeviceDone(w, false)
 		return
 	}
+	requested := append([]string{}, dc.Scopes...)
+	granted := service.GrantScopes(requested, r.PostForm["optional_scope"])
+	stored := granted
+	if service.IncludesOptional(requested) {
+		stored = service.WithScopeConsent(append([]string{}, granted...))
+	}
+	if err := h.deviceRepo.SetScopes(dc.DeviceCode, stored); err != nil {
+		h.renderDevice(w, r, userCode, "Could not approve the device.", client.Name, requested)
+		return
+	}
 	if err := h.deviceRepo.Approve(dc.DeviceCode, session.UserID, session.ID, session.AuthTime); err != nil {
-		h.renderDevice(w, r, userCode, "Could not approve the device.", client.Name, dc.Scopes)
+		h.renderDevice(w, r, userCode, "Could not approve the device.", client.Name, requested)
 		return
 	}
 	_ = h.q.Approve(dc.DeviceCode, session.UserID)
@@ -386,7 +396,7 @@ func (h *Handler) renderDevice(w http.ResponseWriter, r *http.Request, userCode,
 		"Error":      errMsg,
 		"UserCode":   userCode,
 		"ClientName": clientName,
-		"Scopes":     scopes,
+		"Scopes":     service.PublicScopes(scopes),
 		"Confirm":    clientName != "",
 		"Done":       false,
 		"Approved":   false,

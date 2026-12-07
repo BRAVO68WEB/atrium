@@ -421,6 +421,7 @@ func (h *Handler) issueAuthorizationResponse(w http.ResponseWriter, r *http.Requ
 			writeOAuthError(w, http.StatusInternalServerError, "server_error", "Failed to resolve scopes", state)
 			return
 		}
+		scopes = h.rememberScopeConsent(session.UserID, client.ID, scopes)
 		scope = strings.Join(scopes, " ")
 	}
 
@@ -504,7 +505,7 @@ func (h *Handler) issueAuthorizationResponse(w http.ResponseWriter, r *http.Requ
 			payload := map[string]any{
 				"user_id": session.UserID, "username": session.Username,
 				"session_id": session.ID, "client_id": client.ID,
-				"prompt": prompt, "scope": scope,
+				"prompt": prompt, "scope": service.PresentScope(scope),
 			}
 			if orgID != "" {
 				payload["org_id"] = orgID
@@ -514,7 +515,7 @@ func (h *Handler) issueAuthorizationResponse(w http.ResponseWriter, r *http.Requ
 	}
 
 	if needsIDToken && hasOpenID && h.oidcHandler != nil {
-		idToken, err = h.oidcHandler.CreateIDToken(r.Context(), client.ID, session.UserID, nonce, scopes, oidc.IDTokenExtra{SID: session.ID, AuthTime: session.AuthTime, OrgID: orgID, OrgSlug: orgSlug, AccessToken: accessToken, Code: code})
+		idToken, err = h.oidcHandler.CreateIDToken(r.Context(), client.ID, session.UserID, nonce, service.PublicScopes(scopes), oidc.IDTokenExtra{SID: session.ID, AuthTime: session.AuthTime, OrgID: orgID, OrgSlug: orgSlug, AccessToken: accessToken, Code: code})
 		if err != nil {
 			writeOAuthError(w, http.StatusInternalServerError, "server_error", "Failed to create ID token", state)
 			return

@@ -1062,6 +1062,12 @@ func (c *ManagementController) HandleListConsents(w http.ResponseWriter, r *http
 		}
 		consents = filtered
 	}
+	for _, consent := range consents {
+		if consent == nil {
+			continue
+		}
+		consent.Scopes = service.PublicScopes(consent.Scopes)
+	}
 
 	writeJSON(w, http.StatusOK, consents)
 }

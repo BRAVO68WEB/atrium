@@ -277,7 +277,7 @@ func (s *AccessService) Narrow(userID, orgID string, scopes []string) ([]string,
 	}
 	held := map[string]struct{}{}
 	for _, scope := range heldList {
-		if scope == ManagementScope || identityScope(scope) {
+		if scope == ManagementScope || passThroughScope(scope) {
 			continue
 		}
 		held[scope] = struct{}{}
@@ -291,7 +291,7 @@ func (s *AccessService) Narrow(userID, orgID string, scopes []string) ([]string,
 		if scope == ManagementScope {
 			continue
 		}
-		if identityScope(scope) {
+		if passThroughScope(scope) {
 			out = append(out, scope)
 			seen[scope] = struct{}{}
 			continue
@@ -385,6 +385,13 @@ func identityScope(scope string) bool {
 	default:
 		return false
 	}
+}
+
+// passThroughScope stays on the token without a role grant.
+// token_vault is chosen on the consent screen. scope_consent records that choice.
+func passThroughScope(scope string) bool {
+	defer telemetry.Step("service.passThroughScope")()
+	return identityScope(scope) || scope == TokenVaultScope || scope == ScopeConsentClaim
 }
 
 func validRoleName(name string) bool {
