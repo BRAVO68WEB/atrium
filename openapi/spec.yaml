@@ -305,7 +305,7 @@ paths:
     get:
       tags: [Management]
       summary: List organizations
-      description: Requires `org.enabled`. A management client bound to an organization receives only that organization.
+      description: Requires `org.enabled`. Deleted organizations are omitted. A management client bound to an organization receives only that organization.
       security: [{ bearerAuth: [] }]
       responses:
         "200":
@@ -332,7 +332,7 @@ paths:
     get:
       tags: [Management]
       summary: Get an organization
-      description: "`orgID` is the organization id or slug."
+      description: "`orgID` is the organization id or slug. A deleted organization is not found."
       security: [{ bearerAuth: [] }]
       parameters:
         - name: orgID
@@ -367,6 +367,44 @@ paths:
           description: The management client is limited to a different organization
         "404":
           description: Organization not found
+    delete:
+      tags: [Management]
+      summary: Delete an organization
+      description: |
+        Requires a client-credentials access token with the `management` scope, and `org.enabled`.
+        A management client bound to an organization may delete only that organization.
+        Soft-deletes the organization: sets `deleted_at`, releases the slug and email domains,
+        removes memberships, and revokes refresh tokens, access tokens, and authorization codes
+        for that organization. Audit rows are kept. Browser sessions are not revoked.
+        `GET` by the old id or the old slug then returns 404. Repeating `DELETE` with the same
+        id returns 204. `DELETE` of an id that never existed returns 404. The released slug can
+        be used by a new organization with a new id. `DELETE` by slug addresses the organization
+        that currently owns that slug, not the tombstone.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: orgID
+          in: path
+          required: true
+          schema: { type: string }
+          description: Organization id or slug. Idempotent delete of an already deleted organization requires the id.
+      responses:
+        "204":
+          description: Deleted, or already deleted when `orgID` is that organization's id. Empty body.
+        "401":
+          description: Missing or invalid token
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManagementError" }
+        "403":
+          description: Organizations are disabled, the token is not a management client, or the client is limited to another organization
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManagementError" }
+        "404":
+          description: No organization uses this id or slug. An already deleted organization is 404 only when looked up by its released slug, or when the id never existed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManagementError" }
 
   /api/orgs/{orgID}/domains:
     post:
@@ -406,7 +444,9 @@ paths:
     post:
       tags: [Management]
       summary: Add a user to an organization
-      description: Body is `user_id` and optional `role` (`member` or `admin`).
+      description: |
+        Body is `user_id` and optional `role` (`member` or `admin`).
+        `user_id` is `users.id`, the same identifier member removal and role update take in the path.
       security: [{ bearerAuth: [] }]
       parameters:
         - name: orgID
@@ -420,6 +460,104 @@ paths:
           description: Missing user or invalid role
         "404":
           description: Organization not found
+
+  /api/orgs/{orgID}/members/{userID}:
+    parameters:
+      - name: orgID
+        in: path
+        required: true
+        schema: { type: string }
+        description: Organization id or slug of a live organization.
+      - name: userID
+        in: path
+        required: true
+        schema: { type: string }
+        description: Atrium `users.id`. This is the same value `POST /api/orgs/{orgID}/members` accepts as `user_id`.
+    delete:
+      tags: [Management]
+      summary: Remove an organization member
+      description: |
+        Requires a client-credentials access token with the `management` scope, and `org.enabled`.
+        A management client bound to an organization may update only that organization.
+        Removes the membership when one exists and revokes that user's refresh tokens, access tokens,
+        and authorization codes for this organization. The user no longer sees the organization in the
+        selector and cannot be issued a new token for it. Repeating the call, or removing a user who
+        is not a member, returns 204 when the organization exists. An unknown or deleted organization
+        returns 404. Removing the last admin is allowed. Role and scope grants stored for this user
+        and organization are kept, so a later add still has them.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "204":
+          description: Membership removed, already removed, or the user was not a member. Empty body.
+        "401":
+          description: Missing or invalid token
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManagementError" }
+        "403":
+          description: Organizations are disabled, the token is not a management client, or the client is limited to another organization
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManagementError" }
+        "404":
+          description: Organization not found
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManagementError" }
+    patch:
+      tags: [Management]
+      summary: Update an organization member's role
+      description: |
+        Requires a client-credentials access token with the `management` scope, and `org.enabled`.
+        Body is `{ "role": "admin" | "member" }`. The role must be exactly `admin` or `member`.
+        An empty or unknown role is 400. The organization and the membership must exist.
+        Setting the current role returns 200 and does not revoke tokens. A role change does not
+        revoke tokens either. The next access token and userinfo read the new role. A JWT that
+        was already issued keeps the previous `org_role` until it expires.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role:
+                  type: string
+                  enum: [admin, member]
+      responses:
+        "200":
+          description: Membership role
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [org_id, user_id, role]
+                properties:
+                  org_id: { type: string }
+                  user_id: { type: string }
+                  role: { type: string, enum: [admin, member] }
+        "400":
+          description: Invalid JSON, or role missing or not admin or member
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManagementError" }
+        "401":
+          description: Missing or invalid token
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManagementError" }
+        "403":
+          description: Organizations are disabled, the token is not a management client, or the client is limited to another organization
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManagementError" }
+        "404":
+          description: Organization or member not found
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManagementError" }
 
   /api/webhooks:
     get:
@@ -3070,6 +3208,16 @@ components:
       description: HTTP Basic authentication with client_id:client_secret
 
   schemas:
+    ManagementError:
+      type: object
+      required: [error, error_description]
+      properties:
+        error:
+          type: string
+          description: Machine-readable code such as invalid_request, invalid_token, insufficient_scope, org_disabled, or not_found.
+        error_description:
+          type: string
+
     # ── DCR (Dynamic Client Registration) ──
 
     DCRRequest:

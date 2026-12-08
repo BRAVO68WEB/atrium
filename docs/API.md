@@ -365,9 +365,12 @@ GET    /api/orgs
 POST   /api/orgs
 GET    /api/orgs/{orgID}
 PATCH  /api/orgs/{orgID}
+DELETE /api/orgs/{orgID}
 POST   /api/orgs/{orgID}/domains
 GET    /api/orgs/{orgID}/members
 POST   /api/orgs/{orgID}/members
+DELETE /api/orgs/{orgID}/members/{userID}
+PATCH  /api/orgs/{orgID}/members/{userID}
 ```
 
 `POST /api/orgs` takes `name`, `slug`, optional `domains`, and optional
@@ -377,6 +380,89 @@ the name on a colored ground. The color is chosen from the name, so it
 stays the same each visit. `PATCH /api/orgs/{orgID}` changes `name`,
 `slug`, and `logo_url`. Omitted fields stay as they are. An empty
 `logo_url` clears the logo.
+
+These routes use the same management client-credentials token as the
+rest of `/api` (`scope` contains `management`). `org.enabled` must be
+true. A management client whose own `org_id` is set may act only on
+that organization. Errors are JSON
+`{"error":"<code>","error_description":"<text>"}`.
+
+`{userID}` and the `user_id` body field are Atrium `users.id`. Callers
+that store an external auth id should pass that same value. It is not
+a username or email.
+
+`POST /api/orgs/{orgID}/members` body is `user_id` and optional `role`.
+An empty `role` is stored as `member`. `admin` and `member` are the
+only roles. The success body is
+`{"org_id","user_id","role"}` with status 201.
+
+`PATCH /api/orgs/{orgID}/members/{userID}` body is
+`{"role":"admin"|"member"}`. The role is required and must be exactly
+`admin` or `member` (no other spelling, and an empty role is not
+defaulted). Status 400 uses `invalid_request` and
+`error_description` `role must be member or admin`, including invalid
+JSON as `Invalid request body`. Status 404 `not_found` is
+`organization not found` when the organization is missing or deleted,
+and `member not found` when that user is not a member. Setting the
+current role is status 200 with the same body as create. A role change
+does not revoke tokens. The next issued access token and `userinfo`
+read the new role. An access or ID token that was already issued keeps
+the previous `org_role` until `exp`. Removing or demoting the last
+admin is allowed, including removing the last member.
+
+`DELETE /api/orgs/{orgID}/members/{userID}` removes the membership and
+revokes that user's refresh tokens, access tokens, and authorization
+codes for this organization. The user no longer sees the organization
+in the selector and cannot be granted a new token for it. Status 204
+has an empty body. Repeating the delete, or deleting a user who is not
+a member, is also 204 when the organization exists. An unknown or
+already deleted organization is 404 `not_found` /
+`organization not found`. This call does not delete that user's
+org-scoped role or scope grants, so adding the user again keeps them.
+Browser sessions have no organization column and stay valid.
+
+`DELETE /api/orgs/{orgID}` soft-deletes the organization. The row stays,
+with `deleted_at` set, so a second `DELETE` of the same id can return
+204 instead of 404. The slug is rewritten to a tombstone
+(`retired` plus the letters and digits of the id) and email domains
+are removed, so both can be used by a new organization. The new
+organization has a new id. `GET`, list, and the login organization
+selector omit the deleted organization. `GET` by the old id or the old
+slug is 404 `not_found` / `organization not found`. `DELETE` of an id
+that never existed is that same 404. `DELETE` of an id that was
+already deleted is 204 with an empty body. `DELETE` by slug addresses
+whatever live organization currently owns that slug. After the slug
+has been released, `DELETE` by the old slug is 404 unless a new
+organization has taken it, in which case that new organization is
+deleted. Callers that need the repeat delete to stay 204 must send
+the organization id.
+
+Org delete also removes memberships, org-scoped role grants, and
+org-scoped scope grants. It revokes every refresh token and access
+token for the organization and marks its authorization codes used.
+Audit rows are kept. A client whose `org_id` points at the deleted
+organization keeps that binding, so it does not become able to mint
+tokens for every organization; token issuance for that organization
+fails. Browser sessions are not revoked. The organization disappears
+from the selector. A password or client-credentials grant that names
+the deleted id is 400 `invalid_request` / `unknown organization`.
+A grant for a removed member is 400 `access_denied` /
+`user is not a member of the organization`. A refresh of a revoked
+token is 400 `invalid_grant` / `Refresh token revoked`. Exchange of
+an authorization code that delete marked used is 400 `invalid_grant`
+/ `Authorization code already used`. If a refresh token or code for
+that organization were still unused, issuing the access token is
+400 `invalid_grant` / `organization is not available`. `userinfo` of
+a revoked access token is 401 `invalid_token` /
+`Token expired or revoked`. Introspection of a revoked token, a
+deleted organization, or a removed member is `{"active":false}`.
+An access token that this server did not revoke, and a JWT checked
+only by signature, can still be accepted by another verifier until
+`exp`.
+
+A caller that looks up an organization by the freed slug after delete
+can find a newer organization that reused the slug. Store the id if
+the two must stay distinct.
 
 ```
 

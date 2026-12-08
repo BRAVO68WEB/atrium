@@ -47,6 +47,11 @@ func apiPost(rawURL, contentType string, body io.Reader) (*http.Response, error)
 	return mgmt.Post(rawURL, contentType, body)
 }
 
+func apiPatch(rawURL, contentType string, body io.Reader) (*http.Response, error) {
+	syncMgmt()
+	return mgmt.Patch(rawURL, contentType, body)
+}
+
 func apiDelete(rawURL, contentType string, body io.Reader) (*http.Response, error) {
 	syncMgmt()
 	return mgmt.Delete(rawURL, contentType, body)

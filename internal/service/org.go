@@ -1,6 +1,7 @@
 package service
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"net/url"
@@ -19,6 +20,8 @@ var (
 	ErrOrgDisabled = errors.New("organizations are disabled")
 	ErrOrgInvalid  = errors.New("unknown organization")
 	ErrOrgDenied   = errors.New("user is not a member of the organization")
+	ErrOrgMember   = errors.New("organization member not found")
+	ErrOrgRole     = errors.New("role must be member or admin")
 )
 
 // OrgChoice is the organization stamped on a token.
@@ -195,12 +198,9 @@ func (s *OrgService) AddMember(orgID, userID, role string) error {
 	if !s.Enabled() {
 		return ErrOrgDisabled
 	}
-	switch role {
-	case "", "member":
-		role = "member"
-	case "admin":
-	default:
-		return fmt.Errorf("role must be member or admin")
+	role, err := memberRole(role, true)
+	if err != nil {
+		return err
 	}
 	if _, err := s.repo.Get(orgID); err != nil {
 		org, slugErr := s.repo.GetBySlug(orgID)
@@ -210,6 +210,136 @@ func (s *OrgService) AddMember(orgID, userID, role string) error {
 		orgID = org.ID
 	}
 	return s.repo.AddMember(orgID, userID, role, time.Now().UTC())
+}
+
+// AcceptIssuance reports whether a new token may name this organization.
+// An empty orgID is allowed. An empty userID is allowed when the organization
+// is still active, which is the client-credentials case. A user must be a member.
+func (s *OrgService) AcceptIssuance(orgID, userID string) error {
+	defer telemetry.Step("service.OrgService.AcceptIssuance")()
+	if orgID == "" {
+		return nil
+	}
+	if !s.Enabled() {
+		return ErrOrgDisabled
+	}
+	if _, err := s.repo.Get(orgID); err != nil {
+		return ErrOrgInvalid
+	}
+	if userID == "" {
+		return nil
+	}
+	member, err := s.repo.IsMember(orgID, userID)
+	if err != nil {
+		return err
+	}
+	if !member {
+		return ErrOrgDenied
+	}
+	return nil
+}
+
+// Delete soft-deletes an organization. Deleting an id that was already
+// deleted succeeds. A slug that was released by delete is not a tombstone:
+// that call returns ErrOrgInvalid unless a new organization now uses the slug.
+func (s *OrgService) Delete(idOrSlug string) error {
+	defer telemetry.Step("service.OrgService.Delete")()
+	if !s.Enabled() {
+		return ErrOrgDisabled
+	}
+	org, err := s.Get(idOrSlug)
+	if err != nil {
+		return s.retiredOrInvalid(idOrSlug)
+	}
+	err = s.repo.Retire(org.ID, time.Now().UTC())
+	if errors.Is(err, sql.ErrNoRows) {
+		return s.retiredOrInvalid(org.ID)
+	}
+	return err
+}
+
+func (s *OrgService) retiredOrInvalid(id string) error {
+	defer telemetry.Step("service.OrgService.retiredOrInvalid")()
+	retired, err := s.repo.IsRetired(id)
+	if err != nil {
+		return err
+	}
+	if retired {
+		return nil
+	}
+	return ErrOrgInvalid
+}
+
+// IsRetired reports that this id is an organization that was already deleted.
+// Lookup is by id only. The slug is released at delete time.
+func (s *OrgService) IsRetired(id string) (bool, error) {
+	defer telemetry.Step("service.OrgService.IsRetired")()
+	if !s.Enabled() {
+		return false, ErrOrgDisabled
+	}
+	return s.repo.IsRetired(id)
+}
+
+// RemoveMember drops a membership and revokes that person's grants for the
+// organization. A missing membership on a live organization is success.
+// removed is true only when a membership row was deleted.
+func (s *OrgService) RemoveMember(idOrSlug, userID string) (bool, error) {
+	defer telemetry.Step("service.OrgService.RemoveMember")()
+	if !s.Enabled() {
+		return false, ErrOrgDisabled
+	}
+	org, err := s.Get(idOrSlug)
+	if err != nil {
+		return false, ErrOrgInvalid
+	}
+	return s.repo.DropMember(org.ID, userID)
+}
+
+// SetMemberRole sets an existing member's role to admin or member.
+// Setting the current role succeeds and does not write a new row.
+func (s *OrgService) SetMemberRole(idOrSlug, userID, role string) (string, error) {
+	defer telemetry.Step("service.OrgService.SetMemberRole")()
+	if !s.Enabled() {
+		return "", ErrOrgDisabled
+	}
+	role, err := memberRole(role, false)
+	if err != nil {
+		return "", err
+	}
+	org, err := s.Get(idOrSlug)
+	if err != nil {
+		return "", ErrOrgInvalid
+	}
+	current, err := s.repo.MemberRole(org.ID, userID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrOrgMember
+	}
+	if err != nil {
+		return "", err
+	}
+	if current == role {
+		return role, nil
+	}
+	if err := s.repo.SetMemberRole(org.ID, userID, role); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", ErrOrgMember
+		}
+		return "", err
+	}
+	return role, nil
+}
+
+func memberRole(role string, emptyIsMember bool) (string, error) {
+	defer telemetry.Step("service.memberRole")()
+	switch role {
+	case "admin", "member":
+		return role, nil
+	case "":
+		if emptyIsMember {
+			return "member", nil
+		}
+	}
+	return "", ErrOrgRole
 }
 
 // NeedsChoice reports that the browser must ask which organization to use.

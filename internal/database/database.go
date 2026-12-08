@@ -398,7 +398,8 @@ func (db *DB) Migrate() error {
 			slug TEXT NOT NULL UNIQUE,
 			name TEXT NOT NULL,
 			logo_url TEXT NOT NULL DEFAULT '',
-			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+			deleted_at DATETIME
 		)`,
 		`CREATE TABLE IF NOT EXISTS organization_domains (
 			domain TEXT PRIMARY KEY,
@@ -551,6 +552,7 @@ func (db *DB) Migrate() error {
 		`ALTER TABLE authorization_codes ADD COLUMN org_id TEXT`,
 		`ALTER TABLE authorization_codes ADD COLUMN requested_actor TEXT`,
 		`ALTER TABLE organizations ADD COLUMN logo_url TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE organizations ADD COLUMN deleted_at DATETIME`,
 		`ALTER TABLE push_devices ADD COLUMN previous_jwk TEXT`,
 		`ALTER TABLE push_devices ADD COLUMN previous_jkt TEXT`,
 		`ALTER TABLE push_devices ADD COLUMN grace_until TEXT`,

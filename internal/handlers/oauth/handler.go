@@ -575,6 +575,12 @@ func (h *Handler) HandleIntrospect(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_client"})
 		return
 	}
+	if result != nil && result.Active && result.OrgID != "" && h.orgs != nil {
+		if err := h.orgs.AcceptIssuance(result.OrgID, result.Sub); err != nil {
+			writeJSON(w, http.StatusOK, &service.Introspection{Active: false})
+			return
+		}
+	}
 	if result != nil && result.Active && result.Sub != "" && h.oidcHandler != nil {
 		if result.OrgID != "" {
 			result.OrgRole = h.oidcHandler.OrgRole(result.OrgID, result.Sub)
@@ -812,6 +818,9 @@ func (h *Handler) issueAccessToken(ctx context.Context, clientID, userID, scope,
 
 func (h *Handler) issueAccessTokenFor(ctx context.Context, clientID, userID, scope, tokenType, orgID, orgSlug, resource, actor, dpopJKT string) (string, error) {
 	defer telemetry.Step("oauth.Handler.issueAccessTokenFor")()
+	if err := h.refuseOrgGrant(orgID, userID); err != nil {
+		return "", err
+	}
 	format := ""
 	var lifetime time.Duration
 	if h.cfg != nil {
@@ -940,6 +949,30 @@ func (h *Handler) orgSlug(orgID string) string {
 		return ""
 	}
 	return org.Slug
+}
+
+// refuseOrgGrant blocks a new access token for a deleted organization or a
+// user who is no longer a member. An empty orgID is not an organization grant.
+func (h *Handler) refuseOrgGrant(orgID, userID string) error {
+	defer telemetry.Step("oauth.Handler.refuseOrgGrant")()
+	if h == nil || h.orgs == nil || strings.TrimSpace(orgID) == "" {
+		return nil
+	}
+	return h.orgs.AcceptIssuance(orgID, userID)
+}
+
+func orgIssuanceDenied(err error) bool {
+	defer telemetry.Step("oauth.orgIssuanceDenied")()
+	return errors.Is(err, service.ErrOrgInvalid) || errors.Is(err, service.ErrOrgDenied) || errors.Is(err, service.ErrOrgDisabled)
+}
+
+func writeAccessTokenFailure(w http.ResponseWriter, err error) {
+	defer telemetry.Step("oauth.writeAccessTokenFailure")()
+	if orgIssuanceDenied(err) {
+		writeTokenError(w, http.StatusBadRequest, "invalid_grant", "organization is not available")
+		return
+	}
+	writeTokenError(w, http.StatusInternalServerError, "server_error", "Failed to generate access token")
 }
 
 func (h *Handler) applyOrg(client *models.Client, user *models.User, requested string) (string, string, string, string) {

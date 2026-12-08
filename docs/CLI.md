@@ -240,10 +240,17 @@ Organizations do nothing until `org.enabled` is true. See
 ./bin/atrium-cli org create --name "North" --slug north --domain north.example --logo-url https://cdn.example/north.png
 ./bin/atrium-cli org domain --org north --domain west.example
 ./bin/atrium-cli org member --org north --user-id <id> --role member
+./bin/atrium-cli org delete --org <id>
+./bin/atrium-cli org remove-member --org <id> --user-id <id>
+./bin/atrium-cli org member-role --org <id> --user-id <id> --role admin
 ```
 
 `--role` is `member` or `admin`. Omit `--logo-url` and the picker shows
-the first letter of the name.
+the first letter of the name. `--user-id` is Atrium `users.id`.
+`org delete` and `org remove-member` are idempotent when `--org` is
+the organization id. Repeat delete of an id that was already deleted
+succeeds. The slug can be reused by a later `org create`. See
+[API](API.md) for token revocation and the status codes.
 
 ## atrium-mobile
 

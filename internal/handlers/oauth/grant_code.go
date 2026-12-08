@@ -151,7 +151,7 @@ func (h *Handler) handleAuthorizationCodeToken(w http.ResponseWriter, r *http.Re
 
 	accessToken, err := h.issueAccessTokenFor(r.Context(), authCode.ClientID, authCode.UserID, strings.Join(authCode.Scopes, " "), tokenType, authCode.OrgID, orgSlug, authCode.Resource, authCode.RequestedActor, dpopJKT)
 	if err != nil {
-		writeTokenError(w, http.StatusInternalServerError, "server_error", "Failed to generate access token")
+		writeAccessTokenFailure(w, err)
 		return
 	}
 
