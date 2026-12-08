@@ -17,5 +17,9 @@ func (h *Handler) narrowScopes(userID, orgID, clientID string, scopes []string) 
 	if h == nil || h.access == nil || userID == "" {
 		return scopes, nil
 	}
-	return h.access.Narrow(userID, orgID, scopes, h.optionalNames(clientID)...)
+	keep := h.optionalNames(clientID)
+	if client := h.loadClient(clientID); dcrRegistered(client) {
+		keep = h.consentOptional(client, scopes)
+	}
+	return h.access.Narrow(userID, orgID, scopes, keep...)
 }

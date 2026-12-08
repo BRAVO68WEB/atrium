@@ -24,6 +24,15 @@ var (
 	ErrOrgRole     = errors.New("role must be member or admin")
 )
 
+const (
+	// OrgEmptyDescription is the OAuth error_description when no organization can be chosen.
+	OrgEmptyDescription = "You are not a member of any organization that can be used with this app"
+	// OrgEmptyHelp is the page text that follows OrgEmptyDescription.
+	OrgEmptyHelp = "Ask an administrator to add you to an organization, then sign in again."
+	// OrgCancelDescription is the OAuth error_description when the person cancels the organization step.
+	OrgCancelDescription = "The organization choice was cancelled"
+)
+
 // OrgChoice is the organization stamped on a token.
 type OrgChoice struct {
 	ID   string

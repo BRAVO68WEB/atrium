@@ -197,6 +197,12 @@ func (c *WebController) getSession(r *http.Request) *oauth.Session {
 
 func (c *WebController) redirectAfterLogin(w http.ResponseWriter, r *http.Request, params map[string]string) {
 	defer telemetry.Step("controller.WebController.redirectAfterLogin")()
+	// prompt=login forced a fresh sign-in. Leaving it on the authorize URL
+	// sends the browser back to /login.
+	if params == nil {
+		params = map[string]string{}
+	}
+	params["prompt"] = stripPromptValue(params["prompt"], "login")
 	next := SafeNext(params["next"])
 	if isLocalURL(next) {
 		http.Redirect(w, r, next, http.StatusFound)
@@ -1141,25 +1147,25 @@ func (c *WebController) HandleOrgSelectPage(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	params := c.oauthParams(r, false)
-	needs, err := c.oauthHandler.NeedsOrgChoice(params["client_id"], session.UserID, params["organization"])
+	screen, err := c.oauthHandler.OrgScreen(params["client_id"], session.UserID, params["organization"], params["prompt"])
 	if err != nil {
-		c.renderOrganization(w, r, params, session.Username, nil, "Could not load organizations")
+		c.renderOrganization(w, r, params, session.Username, nil, "Could not load organizations", "", false)
 		return
 	}
-	if !needs {
+	if !screen.Show {
 		http.Redirect(w, r, c.buildAuthorizeURL(params), http.StatusFound)
 		return
 	}
 	orgs, err := c.oauthHandler.UserOrgs(session.UserID)
 	if err != nil {
-		c.renderOrganization(w, r, params, session.Username, nil, "Could not load organizations")
+		c.renderOrganization(w, r, params, session.Username, nil, "Could not load organizations", "", false)
 		return
 	}
-	if len(orgs) < 2 {
-		http.Redirect(w, r, c.buildAuthorizeURL(params), http.StatusFound)
-		return
+	selected := ""
+	if len(orgs) == 1 {
+		selected = orgs[0].ID
 	}
-	c.renderOrganization(w, r, params, session.Username, orgs, "")
+	c.renderOrganization(w, r, params, session.Username, orgs, "", selected, screen.Empty || len(orgs) == 0)
 }
 
 func (c *WebController) HandleOrgSelect(w http.ResponseWriter, r *http.Request) {
@@ -1175,12 +1181,24 @@ func (c *WebController) HandleOrgSelect(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	params := extractOAuthParamsFromForm(r)
-	chosen := postedOrganization(r)
+	action := strings.TrimSpace(r.FormValue("action"))
+	if action == "" {
+		action = "continue"
+	}
 	orgs, err := c.oauthHandler.UserOrgs(session.UserID)
-	if err != nil {
-		c.renderOrganization(w, r, params, session.Username, orgs, "Could not load organizations")
+	if action == "cancel" || action == "deny" {
+		description := service.OrgCancelDescription
+		if err == nil && len(orgs) == 0 {
+			description = service.OrgEmptyDescription
+		}
+		c.redirectAccessDenied(w, r, params, description)
 		return
 	}
+	if err != nil {
+		c.renderOrganization(w, r, params, session.Username, orgs, "Could not load organizations", "", false)
+		return
+	}
+	chosen := postedOrganization(r)
 	var match *models.Organization
 	for _, org := range orgs {
 		if org.Slug == chosen || org.ID == chosen {
@@ -1189,23 +1207,64 @@ func (c *WebController) HandleOrgSelect(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	if match == nil {
-		c.renderOrganization(w, r, params, session.Username, orgs, "Choose an organization you belong to")
+		selected := ""
+		if len(orgs) == 1 {
+			selected = orgs[0].ID
+		}
+		c.renderOrganization(w, r, params, session.Username, orgs, "Choose an organization you belong to", selected, len(orgs) == 0)
 		return
 	}
-	params["organization"] = match.Slug
+	params["organization"] = match.ID
+	// The selector was shown. Drop select_account so authorize does not show it again.
+	params["prompt"] = stripPromptValue(params["prompt"], "select_account")
 	http.Redirect(w, r, c.buildAuthorizeURL(params), http.StatusFound)
 }
 
-func (c *WebController) renderOrganization(w http.ResponseWriter, r *http.Request, params map[string]string, username string, orgs []*models.Organization, message string) {
+func (c *WebController) renderOrganization(w http.ResponseWriter, r *http.Request, params map[string]string, username string, orgs []*models.Organization, message, selectedID string, showEmpty bool) {
 	defer telemetry.Step("controller.WebController.renderOrganization")()
 	if orgs == nil {
 		orgs = []*models.Organization{}
 	}
 	c.renderPage(w, r, "organization.html", "Organization", "Choose an organization", params, map[string]any{
-		"Username": username,
-		"Orgs":     orgs,
-		"Error":    message,
+		"Username":     username,
+		"Orgs":         orgs,
+		"Error":        message,
+		"SelectedID":   selectedID,
+		"Empty":        showEmpty,
+		"Single":       !showEmpty && len(orgs) == 1,
+		"EmptyMessage": service.OrgEmptyDescription,
+		"EmptyHelp":    service.OrgEmptyHelp,
 	})
+}
+
+func (c *WebController) redirectAccessDenied(w http.ResponseWriter, r *http.Request, params map[string]string, description string) {
+	defer telemetry.Step("controller.WebController.redirectAccessDenied")()
+	redirectURI := params["redirect_uri"]
+	state := params["state"]
+	if c.oauthHandler != nil && oauth.IsOutOfBandRedirect(redirectURI) && isValidRedirectURI(redirectURI, c.clientRedirects(params["client_id"])) {
+		c.oauthHandler.RenderOutOfBand(w, params["client_id"], "", state, "access_denied", description)
+		return
+	}
+	if isValidRedirectURI(redirectURI, c.clientRedirects(params["client_id"])) {
+		query := url.Values{}
+		query.Set("error", "access_denied")
+		query.Set("error_description", description)
+		if state != "" {
+			query.Set("state", state)
+		}
+		errorURL := redirectURI
+		if strings.Contains(errorURL, "?") {
+			errorURL += "&"
+		} else {
+			errorURL += "?"
+		}
+		errorURL += query.Encode()
+		if isValidRedirectURL(errorURL) {
+			http.Redirect(w, r, errorURL, http.StatusFound)
+			return
+		}
+	}
+	http.Error(w, "Invalid redirect_uri", http.StatusBadRequest)
 }
 
 // postedOrganization returns the last non-empty organization value.

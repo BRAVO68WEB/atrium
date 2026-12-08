@@ -918,6 +918,76 @@ func (h *Handler) needsOrgChoice(client *models.Client, userID, requested string
 	return h.orgs.NeedsChoice(client, userID, requested)
 }
 
+// OrgScreen is the organization step for one authorize request.
+// Show means the browser renders /organization. Empty means there is nothing to pick.
+type OrgScreen struct {
+	Show  bool
+	Empty bool
+}
+
+// OrgScreen reports whether this authorize request stops on the organization page.
+// A dynamically registered client always stops when it has not named an organization,
+// including when the user has one membership. A first-party client stops only when
+// there is more than one membership. prompt=select_account shows the page again.
+func (h *Handler) OrgScreen(clientID, userID, requested, prompt string) (OrgScreen, error) {
+	defer telemetry.Step("oauth.Handler.OrgScreen")()
+	var client *models.Client
+	if h != nil && clientID != "" {
+		if loaded, code, _ := h.resolveClient(context.Background(), clientID, ""); code == "" {
+			client = loaded
+		}
+	}
+	return h.orgScreen(client, userID, requested, prompt)
+}
+
+func (h *Handler) orgScreen(client *models.Client, userID, requested, prompt string) (OrgScreen, error) {
+	defer telemetry.Step("oauth.Handler.orgScreen")()
+	if h == nil || h.orgs == nil || !h.orgs.Enabled() {
+		return OrgScreen{}, nil
+	}
+	if client != nil && strings.TrimSpace(client.OrgID) != "" {
+		return OrgScreen{}, nil
+	}
+	orgs, err := h.orgs.ListForUser(userID)
+	if err != nil {
+		return OrgScreen{}, err
+	}
+	force := promptHas(prompt, "select_account")
+	named := strings.TrimSpace(requested) != ""
+	if dcrRegistered(client) {
+		if !named || force {
+			if len(orgs) == 0 {
+				return OrgScreen{Show: true, Empty: true}, nil
+			}
+			return OrgScreen{Show: true, Empty: false}, nil
+		}
+		return OrgScreen{}, nil
+	}
+	if force {
+		if len(orgs) == 0 {
+			return OrgScreen{Show: true, Empty: true}, nil
+		}
+		return OrgScreen{Show: true, Empty: false}, nil
+	}
+	if !named && len(orgs) > 1 {
+		return OrgScreen{Show: true, Empty: false}, nil
+	}
+	return OrgScreen{}, nil
+}
+
+func promptHas(prompt, token string) bool {
+	defer telemetry.Step("oauth.promptHas")()
+	if prompt == "" || token == "" {
+		return false
+	}
+	for _, part := range strings.Fields(prompt) {
+		if part == token {
+			return true
+		}
+	}
+	return false
+}
+
 // NeedsOrgChoice reports whether /organization should be shown for this
 // authorize request. clientID is loaded when it names a real client.
 func (h *Handler) NeedsOrgChoice(clientID, userID, requested string) (bool, error) {
@@ -982,6 +1052,12 @@ func (h *Handler) applyOrg(client *models.Client, user *models.User, requested s
 			return "", "", "invalid_request", "organizations are disabled"
 		}
 		return "", "", "", ""
+	}
+	// A dynamically registered client records an organization only when the
+	// request names one, or the client itself is bound. Domain autolookup
+	// does not fill that in.
+	if dcrRegistered(client) && h.orgs.Enabled() && (client == nil || strings.TrimSpace(client.OrgID) == "") && strings.TrimSpace(requested) == "" {
+		return "", "", "access_denied", service.OrgEmptyDescription
 	}
 	choice, err := h.orgs.Resolve(client, user, requested)
 	if err == nil && choice == nil {

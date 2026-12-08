@@ -58,6 +58,22 @@ func (h *Handler) optionalNames(clientID string) []string {
 	return service.OptionalNames(client.OptionalScopes, h.optionalCatalog())
 }
 
+// consentOptional is the checkbox set for this request.
+// A dynamically registered client treats every requested catalog scope as optional,
+// even when its client record has an empty optional_scopes list.
+func (h *Handler) consentOptional(client *models.Client, requested []string) []string {
+	defer telemetry.Step("oauth.Handler.consentOptional")()
+	if h == nil || client == nil {
+		return nil
+	}
+	catalog := h.optionalCatalog()
+	names := service.OptionalNames(client.OptionalScopes, catalog)
+	if !dcrRegistered(client) {
+		return names
+	}
+	return service.MergeNameList(names, service.CatalogOptional(requested, catalog))
+}
+
 // PresentScopes is the consent list for the scopes this client requested.
 func (h *Handler) PresentScopes(clientID string, requested []string) []service.ConsentScope {
 	defer telemetry.Step("oauth.Handler.PresentScopes")()
@@ -65,11 +81,8 @@ func (h *Handler) PresentScopes(clientID string, requested []string) []service.C
 		return service.PresentConsentScopes(requested, nil, nil)
 	}
 	catalog := h.optionalCatalog()
-	var optional []string
-	if client := h.loadClient(clientID); client != nil {
-		optional = service.OptionalNames(client.OptionalScopes, catalog)
-	}
-	return service.PresentConsentScopes(requested, optional, catalog)
+	client := h.loadClient(clientID)
+	return service.PresentConsentScopes(requested, h.consentOptional(client, requested), catalog)
 }
 
 // ChooseScopes keeps baseline scopes and the optional scopes the user checked.
@@ -79,7 +92,7 @@ func (h *Handler) ChooseScopes(clientID string, requested, submitted []string) (
 	if h == nil {
 		return service.GrantScopes(requested, submitted, nil), false
 	}
-	optional := h.optionalNames(clientID)
+	optional := h.consentOptional(h.loadClient(clientID), requested)
 	return service.GrantScopes(requested, submitted, optional), service.IncludesOptional(requested, optional)
 }
 

@@ -104,3 +104,23 @@ func TestOptionalCatalogMergesConfigAndRows(t *testing.T) {
 		t.Fatal("empty optional list changed the allow list")
 	}
 }
+
+func TestTokenVaultConsentLabel(t *testing.T) {
+	catalog := MergeOptionalCatalog([]OptionalDef{{Name: TokenVaultScope, Label: TokenVaultScope}}, nil)
+	optional := CatalogOptional([]string{"openid", TokenVaultScope, "notes.read"}, catalog)
+	if strings.Join(optional, " ") != TokenVaultScope {
+		t.Fatalf("catalog optional %v", optional)
+	}
+	rows := PresentConsentScopes([]string{"openid", TokenVaultScope}, MergeNameList(nil, optional), catalog)
+	if len(rows) != 2 || rows[0].Optional || rows[1].Name != TokenVaultScope || !rows[1].Optional {
+		t.Fatalf("rows %#v", rows)
+	}
+	if rows[1].Label != TokenVaultLabel || rows[1].Description != TokenVaultDescription {
+		t.Fatalf("token vault row %#v", rows[1])
+	}
+	named := MergeOptionalCatalog([]OptionalDef{{Name: TokenVaultScope, Label: "Vault tools", Description: "Custom copy"}}, nil)
+	custom := PresentConsentScopes([]string{TokenVaultScope}, []string{TokenVaultScope}, named)
+	if custom[0].Label != "Vault tools" || custom[0].Description != "Custom copy" {
+		t.Fatalf("custom label %#v", custom[0])
+	}
+}
