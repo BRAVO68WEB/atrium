@@ -35,4 +35,14 @@ func TestSkipConsentCountsAsConsented(t *testing.T) {
 	if h.hasConsented("user-1", "missing", "openid") {
 		t.Fatal("missing client counted as consented")
 	}
+	if err := clients.Create(&models.Client{
+		ID: "dcr-web", Secret: "s", Name: "DCR",
+		RedirectURIs: []string{"http://127.0.0.1/cb"}, GrantTypes: []string{"authorization_code"}, Scopes: []string{"openid"},
+		SkipConsent: true, RegistrationSource: "dcr", CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if h.hasConsented("user-1", "dcr-web", "openid") {
+		t.Fatal("dynamically registered skip_consent counted as consent")
+	}
 }

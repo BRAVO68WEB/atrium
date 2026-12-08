@@ -211,6 +211,10 @@ func (h *Handler) HandleAuthorize(w http.ResponseWriter, r *http.Request) {
 
 	// PKCE validation (optional for conformance testing)
 	needsCode := responseHas(responseType, "code")
+	if problem := dcrPKCEProblem(client, needsCode, codeChallenge, codeChallengeMethod); problem != "" {
+		h.failAuthorize(w, r, client, redirectURI, responseType, responseMode, state, "invalid_request", problem)
+		return
+	}
 	if needsCode && codeChallenge != "" {
 		// Default to S256 if not specified
 		if codeChallengeMethod == "" {

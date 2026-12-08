@@ -181,6 +181,9 @@ branding:
 registration:
   dcr_enabled: true
   cimd_enabled: false
+  dcr_redirect_allowlist: []
+  dcr_rate_limit_max: 10
+  dcr_rate_limit_window_ms: 60000
 
 social:
   providers: []
@@ -469,8 +472,20 @@ xaa:
 ## Other switches
 
 `registration.dcr_enabled` allows `POST /oauth/register`. Dynamic
-registration cannot mint the `management` scope. `registration.cimd_enabled`
-allows an `https` client id that points at a metadata document.
+registration cannot mint the `management` scope. While it is on, a
+dynamic client is public: `token_endpoint_auth_method` must be `none`,
+each redirect URI is loopback (`localhost`, `127.0.0.1`, or `[::1]`) or
+an exact `registration.dcr_redirect_allowlist` entry, and the
+authorization endpoint requires S256 PKCE. Consent stays on for that
+client. The allow-list is empty by default. Host case and the default
+ports 80 and 443 are normalized; the path and query stay significant.
+`registration.dcr_rate_limit_max` defaults to 10 attempts per
+`registration.dcr_rate_limit_window_ms` milliseconds (default 60000).
+The window is a millisecond count, not a Go duration. The limit is
+counted in this process and is not shared with another process. It uses
+the same client address as the rest of Atrium (`security.trusted_proxies`).
+`registration.cimd_enabled` allows an `https` client id that points at a
+metadata document.
 
 `security.bot_protection.provider` empty skips the check. `turnstile`
 uses Cloudflare Turnstile. Any other value is checked with Google

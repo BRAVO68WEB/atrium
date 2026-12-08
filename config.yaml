@@ -125,6 +125,9 @@ branding:
 registration:
   dcr_enabled: true
   cimd_enabled: true
+  dcr_redirect_allowlist: []
+  dcr_rate_limit_max: 10
+  dcr_rate_limit_window_ms: 60000
 
 push:
   enabled: true

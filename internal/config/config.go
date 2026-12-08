@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bravo68web/atrium/internal/dcrpolicy"
 	"gopkg.in/yaml.v3"
 )
 
@@ -294,6 +295,13 @@ type ClaimMapping struct {
 type RegistrationConfig struct {
 	DCREnabled  bool `yaml:"dcr_enabled"`
 	CIMDEnabled bool `yaml:"cimd_enabled"`
+	// DCRRedirectAllowlist is the exact public https callbacks dynamic registration may use.
+	// Loopback http and https are allowed without an entry. Empty means loopback only.
+	DCRRedirectAllowlist []string `yaml:"dcr_redirect_allowlist"`
+	// DCRRateLimitMax is the number of registration attempts allowed per address in one window.
+	DCRRateLimitMax int `yaml:"dcr_rate_limit_max"`
+	// DCRRateLimitWindowMS is that window in milliseconds. It is not a Go duration.
+	DCRRateLimitWindowMS int `yaml:"dcr_rate_limit_window_ms"`
 }
 
 type DPoPConfig struct {
@@ -422,9 +430,14 @@ func DefaultConfig() *Config {
 			Port:     587,
 			StartTLS: true,
 		},
-		Branding:     defaultBranding(),
-		Social:       SocialConfig{Providers: []SocialProvider{}},
-		Registration: RegistrationConfig{DCREnabled: true},
+		Branding: defaultBranding(),
+		Social:   SocialConfig{Providers: []SocialProvider{}},
+		Registration: RegistrationConfig{
+			DCREnabled:           true,
+			DCRRedirectAllowlist: []string{},
+			DCRRateLimitMax:      dcrpolicy.RateLimitMaxDefault,
+			DCRRateLimitWindowMS: dcrpolicy.RateLimitWindowMSDefault,
+		},
 		OIDC: OIDCConfig{
 			Issuer:    "http://localhost:8080",
 			KeyRetain: 48 * time.Hour,
@@ -543,10 +556,33 @@ func ValidateReady(cfg *Config) error {
 	if err := ValidateXAA(cfg); err != nil {
 		return err
 	}
+	if err := ValidateRegistration(cfg); err != nil {
+		return err
+	}
 	if strings.TrimSpace(cfg.Security.DataKey) != "" {
 		if _, err := DecodeDataKey(cfg.Security.DataKey); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// ValidateRegistration checks the dynamic registration limits and allow-list.
+// An omitted file keeps the defaults. An explicit 0 does not.
+func ValidateRegistration(cfg *Config) error {
+	if cfg == nil {
+		return nil
+	}
+	max := cfg.Registration.DCRRateLimitMax
+	if max < 1 || max > dcrpolicy.RateLimitMaxCeiling {
+		return fmt.Errorf("registration.dcr_rate_limit_max must be between 1 and 10000")
+	}
+	window := cfg.Registration.DCRRateLimitWindowMS
+	if window < dcrpolicy.RateLimitWindowMSFloor || window > dcrpolicy.RateLimitWindowMSCeiling {
+		return fmt.Errorf("registration.dcr_rate_limit_window_ms must be between 1000 and 86400000")
+	}
+	if msg := dcrpolicy.AllowlistIssue(cfg.Registration.DCRRedirectAllowlist); msg != "" {
+		return fmt.Errorf("%s", msg)
 	}
 	return nil
 }
