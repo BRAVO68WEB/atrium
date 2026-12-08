@@ -345,7 +345,18 @@ default server never selects an organization.
 `org.enabled_domain_based_autolookup` requires `org.enabled`. It selects
 an organization from the user's email domain only when they are already
 a member. It does not create a membership. Naming an organization the
-user is not in returns `access_denied`.
+user is not in returns `access_denied`. Domain autolookup does not fill
+an organization for a dynamically registered client. That client records
+`org_id` only from the organization page, an `organization` parameter,
+or a client that is bound to one organization.
+
+An optional scope is a checkbox when it is in `oidc.optional_scopes` or
+marked optional in the scope table, and the client requested it. A
+dynamically registered client gets one checkbox per requested catalog
+scope even when `optional_scopes` on the client record is empty. The
+box starts clear. `token_vault` is labeled "Provide agent access to
+Token Vault" when the catalog label is empty or repeats the scope name.
+A label that differs from the scope name is shown as written.
 
 `push.enabled` defaults to false. It registers authenticator devices
 for a later wake signal. It does not change `/oauth/device`.

@@ -283,12 +283,16 @@ func (h *Handler) HandleAuthorize(w http.ResponseWriter, r *http.Request) {
 			sendOAuthRedirectError(w, r, redirectURI, allowed, responseType, responseMode, "consent_required", "User consent required", state)
 			return
 		}
-		needs, err := h.needsOrgChoice(client, session.UserID, organization)
+		screen, err := h.orgScreen(client, session.UserID, organization, prompt)
 		if err != nil {
 			writeOAuthError(w, http.StatusInternalServerError, "server_error", "failed to load organizations", state)
 			return
 		}
-		if needs {
+		if screen.Empty {
+			sendOAuthRedirectError(w, r, redirectURI, allowed, responseType, responseMode, "access_denied", service.OrgEmptyDescription, state)
+			return
+		}
+		if screen.Show {
 			sendOAuthRedirectError(w, r, redirectURI, allowed, responseType, responseMode, "interaction_required", "Organization selection required", state)
 			return
 		}
@@ -328,30 +332,51 @@ func (h *Handler) HandleAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	needs, err := h.needsOrgChoice(client, session.UserID, organization)
+	screen, err := h.orgScreen(client, session.UserID, organization, prompt)
 	if err != nil {
 		writeOAuthError(w, http.StatusInternalServerError, "server_error", "failed to load organizations", state)
 		return
 	}
-	if needs {
-		telemetry.Interaction("organization")
-		http.Redirect(w, r, "/organization?"+r.URL.RawQuery, http.StatusFound)
-		return
-	}
 
-	// A named actor is confirmed on its own. The consent POST leaves a
-	// one-time grant so this request can finish without asking again.
-	if requestedActor != "" {
-		if !h.takeActorConsent(session.ID, clientID, requestedActor) {
+	// A dynamically registered client consents first, then chooses one organization.
+	// A first-party client keeps organization, then consent.
+	if dcrRegistered(client) {
+		if requestedActor != "" {
+			if !h.takeActorConsent(session.ID, clientID, requestedActor) {
+				telemetry.Interaction("consent")
+				http.Redirect(w, r, "/consent?"+r.URL.RawQuery, http.StatusFound)
+				return
+			}
+		} else if prompt == "consent" || !h.hasConsented(session.UserID, clientID, scope) {
 			telemetry.Interaction("consent")
 			http.Redirect(w, r, "/consent?"+r.URL.RawQuery, http.StatusFound)
 			return
 		}
-	} else if prompt == "consent" || !h.hasConsented(session.UserID, clientID, scope) {
-		telemetry.Interaction("consent")
-		consentURL := "/consent?" + r.URL.RawQuery
-		http.Redirect(w, r, consentURL, http.StatusFound)
-		return
+		if screen.Show {
+			telemetry.Interaction("organization")
+			http.Redirect(w, r, "/organization?"+r.URL.RawQuery, http.StatusFound)
+			return
+		}
+	} else {
+		if screen.Show {
+			telemetry.Interaction("organization")
+			http.Redirect(w, r, "/organization?"+r.URL.RawQuery, http.StatusFound)
+			return
+		}
+		// A named actor is confirmed on its own. The consent POST leaves a
+		// one-time grant so this request can finish without asking again.
+		if requestedActor != "" {
+			if !h.takeActorConsent(session.ID, clientID, requestedActor) {
+				telemetry.Interaction("consent")
+				http.Redirect(w, r, "/consent?"+r.URL.RawQuery, http.StatusFound)
+				return
+			}
+		} else if prompt == "consent" || !h.hasConsented(session.UserID, clientID, scope) {
+			telemetry.Interaction("consent")
+			consentURL := "/consent?" + r.URL.RawQuery
+			http.Redirect(w, r, consentURL, http.StatusFound)
+			return
+		}
 	}
 
 	telemetry.Interaction("complete")
@@ -393,21 +418,22 @@ func (h *Handler) issueAuthorizationResponse(w http.ResponseWriter, r *http.Requ
 	}
 	orgID, orgSlug, orgCode, orgDesc := h.applyOrg(client, account, organization)
 	if orgCode == "access_denied" && redirectURI != "" {
+		description := membershipDeniedDescription(orgDesc)
 		if IsOutOfBandRedirect(redirectURI) {
-			h.RenderOutOfBand(w, client.ID, "", state, "access_denied", "User is not a member of the organization")
+			h.RenderOutOfBand(w, client.ID, "", state, "access_denied", description)
 			return
 		}
-		errorURL := redirectURI
-		if strings.Contains(errorURL, "?") {
-			errorURL += "&"
-		} else {
-			errorURL += "?"
-		}
-		errorURL += "error=access_denied&error_description=User+is+not+a+member+of+the+organization"
+		params := url.Values{}
+		params.Set("error", "access_denied")
+		params.Set("error_description", description)
 		if state != "" {
-			errorURL += "&state=" + url.QueryEscape(state)
+			params.Set("state", state)
 		}
-		http.Redirect(w, r, errorURL, http.StatusFound)
+		separator := "?"
+		if strings.Contains(redirectURI, "?") {
+			separator = "&"
+		}
+		http.Redirect(w, r, redirectURI+separator+params.Encode(), http.StatusFound)
 		return
 	}
 	if orgCode != "" {
@@ -715,6 +741,14 @@ func identicalFormValue(r *http.Request, key string) (string, bool) {
 		}
 	}
 	return values[0], true
+}
+
+func membershipDeniedDescription(orgDesc string) string {
+	defer telemetry.Step("oauth.membershipDeniedDescription")()
+	if orgDesc == service.OrgEmptyDescription {
+		return orgDesc
+	}
+	return "User is not a member of the organization"
 }
 
 func sendOAuthRedirectError(w http.ResponseWriter, r *http.Request, redirectURI string, allowed []string, responseType, responseMode, code, description, state string) {

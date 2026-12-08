@@ -15,6 +15,12 @@ const (
 	ScopeConsentValue = "selected"
 )
 
+const (
+	TokenVaultScope       = "token_vault"
+	TokenVaultLabel       = "Provide agent access to Token Vault"
+	TokenVaultDescription = "The agent can use Token Vault tools with this application."
+)
+
 // OptionalDef is one admin-defined scope that can be offered as a consent checkbox.
 type OptionalDef struct {
 	Name        string
@@ -41,6 +47,8 @@ func ScopeLabel(scope string) string {
 		return "Read your email address"
 	case "offline_access":
 		return "Stay signed in"
+	case TokenVaultScope:
+		return TokenVaultLabel
 	default:
 		return scope
 	}
@@ -130,6 +138,55 @@ func OptionalNames(clientOptional []string, catalog map[string]OptionalDef) []st
 		}
 		seen[name] = struct{}{}
 		out = append(out, name)
+	}
+	return out
+}
+
+// CatalogOptional returns requested names that are entries in the optional catalog.
+func CatalogOptional(requested []string, catalog map[string]OptionalDef) []string {
+	defer telemetry.Step("service.CatalogOptional")()
+	if len(requested) == 0 || len(catalog) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(requested))
+	seen := map[string]struct{}{}
+	for _, name := range requested {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		if _, ok := seen[name]; ok {
+			continue
+		}
+		if _, ok := catalog[name]; !ok || !customOptionalName(name) {
+			continue
+		}
+		seen[name] = struct{}{}
+		out = append(out, name)
+	}
+	return out
+}
+
+// MergeNameList appends names in order and drops blanks and duplicates.
+func MergeNameList(lists ...[]string) []string {
+	defer telemetry.Step("service.MergeNameList")()
+	out := make([]string, 0)
+	seen := map[string]struct{}{}
+	for _, list := range lists {
+		for _, name := range list {
+			name = strings.TrimSpace(name)
+			if name == "" {
+				continue
+			}
+			if _, ok := seen[name]; ok {
+				continue
+			}
+			seen[name] = struct{}{}
+			out = append(out, name)
+		}
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }
@@ -228,10 +285,14 @@ func PresentConsentScopes(requested, optional []string, catalog map[string]Optio
 			item.Optional = true
 			if catalog != nil {
 				def := catalog[scope]
-				if def.Label != "" {
-					item.Label = def.Label
+				label := strings.TrimSpace(def.Label)
+				if label != "" && !strings.EqualFold(label, scope) {
+					item.Label = label
 				}
-				item.Description = def.Description
+				item.Description = strings.TrimSpace(def.Description)
+				if item.Description == "" && scope == TokenVaultScope {
+					item.Description = TokenVaultDescription
+				}
 			}
 		}
 		out = append(out, item)

@@ -208,10 +208,26 @@ pairwise` receives a sector subject. See [Configuration](CONFIG.md).
 | POST | `/mfa/enroll/verify` | Confirm enrollment |
 | GET | `/branding/assets/{name}` | One branding file |
 
-`/organization` appears when organizations are on, the request did not
-name one, and the user has more than one membership. A token for
-that organization carries `org_id`, `org_slug`, and `org_role`.
-The role is `member` or `admin`. See [Configuration](CONFIG.md).
+`/organization` appears when organizations are on. A first-party client
+sees it when the request did not name an organization and the signed-in
+user has more than one membership. A dynamically registered client sees
+the consent screen first. Consent for the requested baseline scopes is
+required and is not skipped. Each optional catalog scope is one checkbox,
+clear by default. The organization page comes next, including when that
+user has exactly one membership. That organization is shown selected, and
+the user confirms it. A registered client whose user has no membership
+sees a short explanation and returns to the application with
+`error=access_denied`. Declining consent or cancelling the organization
+page does the same, and `state` is preserved.
+
+The access token records exactly one organization in `org_id`, plus
+`org_slug` and `org_role`. The role is `member` or `admin`. That
+`org_id` does not change for the life of the token. To use another
+organization, the client starts a new authorization request.
+`prompt=login` asks the user to sign in again. `prompt=select_account`
+shows the organization list again even when the request already names
+one. A client that is itself bound to an organization does not show
+the list. See [Configuration](CONFIG.md).
 
 ## Account API
 
