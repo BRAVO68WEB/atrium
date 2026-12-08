@@ -222,6 +222,13 @@ func (h *Handler) HandlePAR(w http.ResponseWriter, r *http.Request) {
 
 	// PKCE validation (optional for conformance testing)
 	needsCode := responseHas(responseType, "code")
+	if problem := dcrPKCEProblem(client, needsCode, codeChallenge, codeChallengeMethod); problem != "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{
+			"error":             "invalid_request",
+			"error_description": problem,
+		})
+		return
+	}
 	if needsCode && codeChallenge != "" {
 		if codeChallengeMethod == "" {
 			codeChallengeMethod = "S256"

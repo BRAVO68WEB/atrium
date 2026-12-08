@@ -304,7 +304,7 @@ describe("standard OAuth flows", function () {
     await page.context().close();
   });
 
-  it("registers a client dynamically and uses its secret", async function () {
+  it("registers a public client dynamically", async function () {
     const registered = await readBody(await fetch(`${server.base}/oauth/register`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -313,13 +313,15 @@ describe("standard OAuth flows", function () {
         redirect_uris: [redirectURI],
         grant_types: ["client_credentials"],
         scope: "openid",
+        token_endpoint_auth_method: "none",
       }),
     }));
     assert.equal(registered.status, 201, JSON.stringify(registered.body));
+    assert.equal(registered.body.client_secret, undefined);
     const issued = await tokenRequest(server.base, {
       grant_type: "client_credentials",
       scope: "openid",
-    }, { id: registered.body.client_id, secret: registered.body.client_secret });
+    }, { id: registered.body.client_id });
     assert.equal(issued.status, 200, JSON.stringify(issued.body));
   });
 

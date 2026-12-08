@@ -18,6 +18,7 @@ import (
 	"github.com/bravo68web/atrium/internal/branding"
 	"github.com/bravo68web/atrium/internal/cache"
 	"github.com/bravo68web/atrium/internal/config"
+	"github.com/bravo68web/atrium/internal/dcrpolicy"
 	"github.com/bravo68web/atrium/internal/models"
 	"github.com/bravo68web/atrium/internal/oidc"
 	"github.com/bravo68web/atrium/internal/queue"
@@ -58,6 +59,7 @@ type Handler struct {
 	actorMu      sync.Mutex
 	actorGrants  map[string]time.Time
 	deviceLogin  DeviceLogin
+	dcrLimit     *dcrpolicy.Limiter
 }
 
 // DeviceLogin binds a CIBA sign-in to a registered authenticator.
@@ -130,6 +132,7 @@ func NewHandler(
 		brandTheme:   branding.Prepare(cfg),
 		cimd:         cache.NewMemory(),
 		introspect:   service.NewIntrospector(tokenRepo, userRepo, cfg),
+		dcrLimit:     registrationLimiter(cfg),
 	}
 }
 
@@ -325,7 +328,7 @@ func (h *Handler) hasConsented(userID, clientID, scope string) bool {
 	defer telemetry.Step("oauth.Handler.hasConsented")()
 	if h.clientRepo != nil {
 		client, err := h.clientRepo.GetByID(clientID)
-		if err == nil && client != nil && client.SkipConsent {
+		if err == nil && client != nil && client.SkipConsent && !dcrRegistered(client) {
 			return true
 		}
 	}
@@ -599,10 +602,30 @@ func (h *Handler) HandleRegister(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	if h.dcrLimit != nil {
+		decision := h.dcrLimit.Take(h.registrationAddress(r), time.Now())
+		if !decision.OK {
+			writeRegistrationRejection(w, dcrpolicy.RateLimited(decision.RetryAfterSeconds))
+			return
+		}
+	}
+
+	record, rejection, ok := decodeRegistration(r)
+	if !ok {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_request", "error_description": "Invalid request body"})
+		return
+	}
+	if rejection != nil {
+		writeRegistrationRejection(w, rejection)
+		return
+	}
+	meta, rejection := dcrpolicy.ReviewMetadata(record, h.dcrAllowlist())
+	if rejection != nil {
+		writeRegistrationRejection(w, rejection)
+		return
+	}
 
 	var req struct {
-		RedirectURIs                          []string `json:"redirect_uris"`
-		TokenEndpointAuthMethod               string   `json:"token_endpoint_auth_method"`
 		GrantTypes                            []string `json:"grant_types"`
 		ResponseTypes                         []string `json:"response_types"`
 		ClientName                            string   `json:"client_name"`
@@ -615,49 +638,35 @@ func (h *Handler) HandleRegister(w http.ResponseWriter, r *http.Request) {
 		BackchannelLogoutSessionRequired      *bool    `json:"backchannel_logout_session_required"`
 		PostLogoutRedirectURIs                []string `json:"post_logout_redirect_uris"`
 	}
-
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	encoded, err := json.Marshal(record)
+	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_request", "error_description": "Invalid request body"})
 		return
 	}
-
+	if err := json.Unmarshal(encoded, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_request", "error_description": "Invalid request body"})
+		return
+	}
 	if req.ClientName == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_request", "error_description": "client_name is required"})
 		return
 	}
-
-	if len(req.RedirectURIs) == 0 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_redirect_uri", "error_description": "redirect_uris is required"})
-		return
-	}
-
-	for _, uri := range req.RedirectURIs {
-		if !isValidURI(uri) {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_redirect_uri", "error_description": "Invalid redirect URI: " + uri})
-			return
-		}
-	}
-
-	if req.TokenEndpointAuthMethod == "" {
-		req.TokenEndpointAuthMethod = "client_secret_basic"
-	}
-
 	if len(req.GrantTypes) == 0 {
 		req.GrantTypes = []string{"authorization_code"}
 	}
-
 	if len(req.ResponseTypes) == 0 {
 		req.ResponseTypes = []string{"code"}
 	}
 
+	now := time.Now()
 	client := &models.Client{
 		ID:                                    uuid.New().String(),
 		Secret:                                mustGenerateToken(),
 		Name:                                  req.ClientName,
-		RedirectURIs:                          req.RedirectURIs,
+		RedirectURIs:                          meta.RedirectURIs,
 		GrantTypes:                            req.GrantTypes,
 		Scopes:                                service.StripManagement(strings.Fields(req.Scope)),
-		TokenEndpointAuthMethod:               req.TokenEndpointAuthMethod,
+		TokenEndpointAuthMethod:               "none",
 		DPoPBoundAccessTokens:                 req.DPoPBoundAccessTokens,
 		RequirePushedAuthorizationRequests:    req.RequirePushedAuthorizationRequests,
 		BackchannelTokenDeliveryMode:          req.BackchannelTokenDeliveryMode,
@@ -667,8 +676,9 @@ func (h *Handler) HandleRegister(w http.ResponseWriter, r *http.Request) {
 		PostLogoutRedirectURIs:                req.PostLogoutRedirectURIs,
 		RegistrationSource:                    "dcr",
 		DCREnabled:                            true,
-		CreatedAt:                             time.Now(),
-		UpdatedAt:                             time.Now(),
+		SkipConsent:                           false,
+		CreatedAt:                             now,
+		UpdatedAt:                             now,
 	}
 
 	if err := h.clientRepo.Create(client); err != nil {
@@ -679,20 +689,16 @@ func (h *Handler) HandleRegister(w http.ResponseWriter, r *http.Request) {
 		h.audit.Write("client", client.ID, "client.register", "client", client.ID, r, map[string]any{"name": client.Name, "source": "dcr"})
 	}
 
-	response := map[string]interface{}{
+	writeJSON(w, http.StatusCreated, map[string]any{
 		"client_id":                  client.ID,
-		"client_secret":              client.Secret,
 		"client_id_issued_at":        client.CreatedAt.Unix(),
-		"client_secret_expires_at":   0,
 		"redirect_uris":              client.RedirectURIs,
 		"token_endpoint_auth_method": client.TokenEndpointAuthMethod,
 		"grant_types":                client.GrantTypes,
 		"response_types":             req.ResponseTypes,
 		"client_name":                client.Name,
 		"scope":                      strings.Join(client.Scopes, " "),
-	}
-
-	writeJSON(w, http.StatusCreated, response)
+	})
 }
 
 // regexRedirectPrefix marks a saved redirect as a full-match regular

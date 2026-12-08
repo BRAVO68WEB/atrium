@@ -138,7 +138,7 @@ test-flow:
     echo "=== Register client ==="
     CLIENT=$(curl -s -X POST http://localhost:8080/oauth/register \
       -H "Content-Type: application/json" \
-      -d '{"client_name":"Test","redirect_uris":["https://example.com/cb"],"grant_types":["authorization_code","client_credentials"],"scope":"openid profile"}')
+      -d '{"client_name":"Test","redirect_uris":["http://127.0.0.1/cb"],"grant_types":["authorization_code","client_credentials"],"token_endpoint_auth_method":"none","scope":"openid profile"}')
     CLIENT_ID=$(echo $CLIENT | grep -o '"client_id":"[^"]*"' | cut -d'"' -f4)
     CLIENT_SECRET=$(echo $CLIENT | grep -o '"client_secret":"[^"]*"' | cut -d'"' -f4)
     echo "Client: $CLIENT_ID"

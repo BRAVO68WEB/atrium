@@ -637,7 +637,6 @@ func (h *Handler) HandleDiscovery(w http.ResponseWriter, r *http.Request) {
 		"token_endpoint":                                   issuer + "/oauth/token",
 		"userinfo_endpoint":                                issuer + "/oidc/userinfo",
 		"jwks_uri":                                         issuer + "/oidc/jwks",
-		"registration_endpoint":                            issuer + "/oauth/register",
 		"revocation_endpoint":                              issuer + "/oauth/revoke",
 		"introspection_endpoint":                           issuer + "/oauth/introspect",
 		"device_authorization_endpoint":                    issuer + "/oauth/device",
@@ -670,6 +669,9 @@ func (h *Handler) HandleDiscovery(w http.ResponseWriter, r *http.Request) {
 		"end_session_endpoint":                             issuer + "/oauth/logout",
 		"backchannel_logout_supported":                     true,
 		"backchannel_logout_session_supported":             true,
+	}
+	if h.cfg.Registration.DCREnabled {
+		discovery["registration_endpoint"] = issuer + "/oauth/register"
 	}
 
 	if h.cfg.XAA.Enabled {

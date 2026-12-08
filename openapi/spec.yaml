@@ -463,8 +463,10 @@ paths:
       tags: [OAuth 2.0]
       summary: Dynamic Client Registration (RFC 7591)
       description: |
-        Register a new OAuth 2.0 client dynamically. Returns client credentials including
-        `client_id` and `client_secret`. The client can then be used with any supported grant type.
+        Register a public OAuth 2.0 client. The response includes `client_id` and
+        `token_endpoint_auth_method` `none`. It does not include `client_secret`.
+        Redirect URIs are loopback, or an exact `registration.dcr_redirect_allowlist` https callback.
+        Available while `registration.dcr_enabled` is true.
 
         See [RFC 7591](https://datatracker.ietf.org/doc/html/rfc7591) for details.
       operationId: registerClient
@@ -476,8 +478,9 @@ paths:
               $ref: "#/components/schemas/DCRRequest"
             example:
               client_name: "My Web App"
-              redirect_uris: ["https://example.com/callback"]
-              grant_types: ["authorization_code", "client_credentials"]
+              redirect_uris: ["http://127.0.0.1:6274/callback"]
+              grant_types: ["authorization_code"]
+              token_endpoint_auth_method: "none"
               scope: "openid profile email"
       responses:
         "201":
@@ -488,24 +491,45 @@ paths:
                 $ref: "#/components/schemas/DCRResponse"
               example:
                 client_id: "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
-                client_secret: "s3cr3t-k3y-h3r3-4nd-l0ng3r-th4n-th1s"
                 client_id_issued_at: 1718000000
-                client_secret_expires_at: 0
-                redirect_uris: ["https://example.com/callback"]
-                token_endpoint_auth_method: "client_secret_basic"
-                grant_types: ["authorization_code", "client_credentials"]
+                redirect_uris: ["http://127.0.0.1:6274/callback"]
+                token_endpoint_auth_method: "none"
+                grant_types: ["authorization_code"]
                 response_types: ["code"]
                 client_name: "My Web App"
                 scope: "openid profile email"
         "400":
-          description: Invalid request (missing required fields or invalid redirect URI)
+          description: Invalid request, invalid redirect URI, or invalid client metadata
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/OAuthError"
               example:
-                error: invalid_request
-                error_description: "client_name is required"
+                error: invalid_client_metadata
+                error_description: "token_endpoint_auth_method is required and must be none."
+        "403":
+          description: Dynamic registration is turned off
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthError"
+              example:
+                error: registration_disabled
+                error_description: "Dynamic client registration is disabled"
+        "429":
+          description: Too many registration attempts from this address
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+              description: Seconds until the caller can retry
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthError"
+              example:
+                error: too_many_requests
+                error_description: "Too many registration attempts from this address. Try again later."
 
   /oauth/authorize:
     get:
@@ -3050,12 +3074,13 @@ components:
 
     DCRRequest:
       type: object
-      required: [client_name, redirect_uris]
+      required: [client_name, redirect_uris, token_endpoint_auth_method]
       description: Request body for Dynamic Client Registration (RFC 7591)
       example:
         client_name: "My Web App"
-        redirect_uris: ["https://example.com/callback"]
-        grant_types: ["authorization_code", "client_credentials"]
+        redirect_uris: ["http://127.0.0.1:6274/callback"]
+        grant_types: ["authorization_code"]
+        token_endpoint_auth_method: "none"
         scope: "openid profile email"
       properties:
         client_name:
@@ -3066,8 +3091,8 @@ components:
           type: array
           items:
             type: string
-          description: Registered redirect URIs (must be HTTPS or http://localhost)
-          example: ["https://example.com/callback"]
+          description: Loopback callbacks, or exact https entries from registration.dcr_redirect_allowlist
+          example: ["http://127.0.0.1:6274/callback"]
         grant_types:
           type: array
           items:
@@ -3086,8 +3111,8 @@ components:
           example: "openid profile email"
         token_endpoint_auth_method:
           type: string
-          description: "Client authentication method. Default: client_secret_basic"
-          example: "client_secret_basic"
+          description: Must be none. A dynamically registered client is public.
+          example: "none"
         dpop_bound_access_tokens:
           type: boolean
           description: Forced DPoP for this OAuth app. When true, every token grant, UserInfo call, and revocation of a bound token requires a DPoP proof, even if security.dpop.enabled is false.
@@ -3110,12 +3135,10 @@ components:
       description: Response from Dynamic Client Registration
       example:
         client_id: "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
-        client_secret: "s3cr3t-k3y-h3r3-4nd-l0ng3r-th4n-th1s"
         client_id_issued_at: 1718000000
-        client_secret_expires_at: 0
-        redirect_uris: ["https://example.com/callback"]
-        token_endpoint_auth_method: "client_secret_basic"
-        grant_types: ["authorization_code", "client_credentials"]
+        redirect_uris: ["http://127.0.0.1:6274/callback"]
+        token_endpoint_auth_method: "none"
+        grant_types: ["authorization_code"]
         response_types: ["code"]
         client_name: "My Web App"
         scope: "openid profile email"
@@ -3126,8 +3149,7 @@ components:
           example: "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
         client_secret:
           type: string
-          description: Client secret (store securely, not recoverable)
-          example: "s3cr3t-k3y-h3r3-4nd-l0ng3r-th4n-th1s"
+          description: Omitted. Dynamic registration creates a public client.
         client_id_issued_at:
           type: integer
           description: Unix timestamp when client_id was issued
@@ -3141,11 +3163,11 @@ components:
           items:
             type: string
           description: Registered redirect URIs
-          example: ["https://example.com/callback"]
+          example: ["http://127.0.0.1:6274/callback"]
         token_endpoint_auth_method:
           type: string
           description: How the client authenticates at the token endpoint
-          example: "client_secret_basic"
+          example: "none"
         grant_types:
           type: array
           items:
@@ -3941,7 +3963,7 @@ components:
           example: "http://localhost:8080/oidc/jwks"
         registration_endpoint:
           type: string
-          description: URL for dynamic client registration
+          description: URL for dynamic client registration. Omitted when registration.dcr_enabled is false.
           example: "http://localhost:8080/oauth/register"
         revocation_endpoint:
           type: string
