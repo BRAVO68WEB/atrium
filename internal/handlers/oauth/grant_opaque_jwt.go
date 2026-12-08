@@ -89,6 +89,10 @@ func (h *Handler) handleOpaqueToJWT(w http.ResponseWriter, r *http.Request) {
 		writeTokenError(w, http.StatusInternalServerError, "server_error", "Failed to generate access token")
 		return
 	}
+	if err := h.refuseOrgGrant(subject.OrgID, subject.UserID); err != nil {
+		writeAccessTokenFailure(w, err)
+		return
+	}
 	tokenType := subject.TokenType
 	if tokenType == "" {
 		tokenType = boundTokenType(client)

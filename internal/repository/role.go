@@ -186,7 +186,7 @@ func (r *RoleRepository) UserRoles(userID string) ([]models.UserRole, error) {
 	defer telemetry.Step("repository.RoleRepository.UserRoles")()
 	rows, err := r.db.Query(`SELECT ur.user_id, ur.role_id, roles.name, ur.org_id, COALESCE(o.name, ''), COALESCE(o.slug, '')
 		FROM user_roles ur JOIN roles ON roles.id = ur.role_id
-		LEFT JOIN organizations o ON o.id = ur.org_id
+		LEFT JOIN organizations o ON o.id = ur.org_id AND o.deleted_at IS NULL
 		WHERE ur.user_id = ? ORDER BY roles.name, ur.org_id`, userID)
 	if err != nil {
 		return nil, err
@@ -206,7 +206,7 @@ func (r *RoleRepository) UserRoles(userID string) ([]models.UserRole, error) {
 func (r *RoleRepository) UserScopes(userID string) ([]models.UserScope, error) {
 	defer telemetry.Step("repository.RoleRepository.UserScopes")()
 	rows, err := r.db.Query(`SELECT s.user_id, s.resource_uri, s.scope, s.org_id, COALESCE(o.name, ''), COALESCE(o.slug, '')
-		FROM user_scopes s LEFT JOIN organizations o ON o.id = s.org_id
+		FROM user_scopes s LEFT JOIN organizations o ON o.id = s.org_id AND o.deleted_at IS NULL
 		WHERE s.user_id = ? ORDER BY s.resource_uri, s.scope, s.org_id`, userID)
 	if err != nil {
 		return nil, err

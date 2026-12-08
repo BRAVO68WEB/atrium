@@ -108,6 +108,24 @@ func (h *Handler) OrgRole(orgID, userID string) string {
 	return h.orgRole(orgID, userID)
 }
 
+// orgStillGranted is false when the access token names an organization that
+// was deleted, or a user who is no longer a member. Tokens with no organization
+// stay valid. A stored token that was already revoked is rejected earlier.
+func (h *Handler) orgStillGranted(orgID, userID string) bool {
+	defer telemetry.Step("oidc.Handler.orgStillGranted")()
+	if h == nil || h.orgs == nil || orgID == "" {
+		return true
+	}
+	if _, err := h.orgs.Get(orgID); err != nil {
+		return false
+	}
+	if userID == "" {
+		return true
+	}
+	member, err := h.orgs.IsMember(orgID, userID)
+	return err == nil && member
+}
+
 // TokenHash is the OIDC at_hash and c_hash value: the left half of SHA-256, base64url.
 func TokenHash(value string) string {
 	if value == "" {
@@ -482,6 +500,10 @@ func (h *Handler) HandleUserInfo(w http.ResponseWriter, r *http.Request) {
 
 	if at.Revoked || time.Now().After(at.ExpiresAt) {
 		writeOIDCError(w, http.StatusUnauthorized, "invalid_token", "Token expired or revoked")
+		return
+	}
+	if !h.orgStillGranted(at.OrgID, at.UserID) {
+		writeOIDCError(w, http.StatusUnauthorized, "invalid_token", "organization is not available")
 		return
 	}
 

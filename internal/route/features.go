@@ -65,8 +65,11 @@ func MountManagementExtras(api chi.Router, mgmt *controller.ManagementController
 	api.Get("/orgs/{orgID}", mgmt.HandleGetOrg)
 	api.Patch("/orgs/{orgID}", mgmt.HandleUpdateOrg)
 	api.Post("/orgs/{orgID}/domains", mgmt.HandleAddOrgDomain)
+	api.Delete("/orgs/{orgID}", mgmt.HandleDeleteOrg)
 	api.Get("/orgs/{orgID}/members", mgmt.HandleListOrgMembers)
 	api.Post("/orgs/{orgID}/members", mgmt.HandleAddOrgMember)
+	api.Delete("/orgs/{orgID}/members/{userID}", mgmt.HandleRemoveOrgMember)
+	api.Patch("/orgs/{orgID}/members/{userID}", mgmt.HandleUpdateOrgMember)
 }
 
 func MountOrgSelector(r chi.Router, web *controller.WebController) {

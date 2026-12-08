@@ -710,8 +710,8 @@ func upsertOrg(q database.SQL, org BackupOrg) error {
 	if created.IsZero() {
 		created = time.Now().UTC()
 	}
-	if _, err := q.Exec(`INSERT INTO organizations (id, slug, name, logo_url, created_at) VALUES (?, ?, ?, ?, ?)
-		ON CONFLICT (id) DO UPDATE SET slug = excluded.slug, name = excluded.name, logo_url = excluded.logo_url`,
+	if _, err := q.Exec(`INSERT INTO organizations (id, slug, name, logo_url, created_at, deleted_at) VALUES (?, ?, ?, ?, ?, NULL)
+		ON CONFLICT (id) DO UPDATE SET slug = excluded.slug, name = excluded.name, logo_url = excluded.logo_url, deleted_at = NULL`,
 		org.ID, org.Slug, org.Name, org.LogoURL, created); err != nil {
 		return err
 	}
