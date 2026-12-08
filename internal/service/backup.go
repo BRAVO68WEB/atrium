@@ -710,8 +710,17 @@ func upsertOrg(q database.SQL, org BackupOrg) error {
 	if created.IsZero() {
 		created = time.Now().UTC()
 	}
+	// A tombstone stays deleted. The backup file has no deleted_at, and delete
+	// already released the slug and domains, so those are not written back.
+	retired, err := orgRetired(q, org.ID)
+	if err != nil {
+		return err
+	}
+	if retired {
+		return nil
+	}
 	if _, err := q.Exec(`INSERT INTO organizations (id, slug, name, logo_url, created_at, deleted_at) VALUES (?, ?, ?, ?, ?, NULL)
-		ON CONFLICT (id) DO UPDATE SET slug = excluded.slug, name = excluded.name, logo_url = excluded.logo_url, deleted_at = NULL`,
+		ON CONFLICT (id) DO UPDATE SET slug = excluded.slug, name = excluded.name, logo_url = excluded.logo_url`,
 		org.ID, org.Slug, org.Name, org.LogoURL, created); err != nil {
 		return err
 	}
@@ -727,6 +736,14 @@ func upsertOrg(q database.SQL, org BackupOrg) error {
 }
 
 func replaceOrgMembers(q database.SQL, org BackupOrg) error {
+	// Delete removed memberships. Restore does not put them back on a tombstone.
+	retired, err := orgRetired(q, org.ID)
+	if err != nil {
+		return err
+	}
+	if retired {
+		return nil
+	}
 	if _, err := q.Exec(`DELETE FROM org_memberships WHERE org_id = ?`, org.ID); err != nil {
 		return err
 	}
@@ -738,6 +755,19 @@ func replaceOrgMembers(q database.SQL, org BackupOrg) error {
 		}
 	}
 	return nil
+}
+
+func orgRetired(q database.SQL, id string) (bool, error) {
+	defer telemetry.Step("service.orgRetired")()
+	var retired int
+	err := q.QueryRow(`SELECT CASE WHEN deleted_at IS NULL THEN 0 ELSE 1 END FROM organizations WHERE id = ?`, id).Scan(&retired)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return retired == 1, nil
 }
 
 func (b *Backup) upsertClient(q database.SQL, client models.Client) error {
